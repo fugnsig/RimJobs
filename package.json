@@ -5,12 +5,18 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
+    "verify:assets": "node scripts/verify-release-assets.js",
+    "prebuild": "node scripts/verify-release-assets.js",
     "build": "electron-builder --win portable --config.compression=store",
-    "build:compressed": "electron-builder --win portable"
+    "postbuild": "node scripts/verify-release-assets.js --packaged",
+    "prebuild:compressed": "node scripts/verify-release-assets.js",
+    "build:compressed": "electron-builder --win portable",
+    "postbuild:compressed": "node scripts/verify-release-assets.js --packaged"
   },
   "author": "Brodie Zotti",
   "license": "MIT",
   "devDependencies": {
+    "@xmldom/xmldom": "^0.8.13",
     "electron": "^35.0.0",
     "electron-builder": "^26.0.0"
   },
@@ -32,6 +38,11 @@
       "!files/.*/**",
       "node_modules/koffi/**/*"
     ],
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false
+    },
     "portable": {
       "artifactName": "RimJobs.exe"
     }

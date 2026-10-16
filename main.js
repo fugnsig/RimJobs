@@ -1089,6 +1089,71 @@ ipcMain.handle('scan-xenotype-defs', async (_, dirPath) => {
   return { xml: combined, fileCount, totalScanned: xmlFiles.length };
 });
 
+// Which version folders RimWorld loads from one mod root for the running game
+// branch (e.g. "1.7"). Mirrors ModContentPack.InitLoadFolders and
+// ModLoadFolders in the decompiled 1.7.4976 assembly:
+// - LoadFolders.xml: the highest declared version key at or below the runtime,
+//   chosen by string order as RimWorld does (an empty block loads nothing),
+//   else the <default> block, else the directory rules below.
+// - Directories: the exact version folder, else the highest one below the
+//   runtime, else the lowest newer one.
+// IfModActive/IfModActiveAll/IfModNotActive are not evaluated here because the
+// scanner does not know the active mod list. The chosen LoadFolders entries are
+// returned with their conditions (`folders`) so the renderer can evaluate them
+// against an imported save's exact mod list (see _loadFolderActivation).
+// Also confirmed against a real 1.7.4976 save, which contains defs that exist
+// only in unupdated mods' 1.6 folders.
+function resolveModLoadBranches(versionDirs, loadFoldersXml, runtimeBranch) {
+  const parse = v => { const m = String(v).match(/^(\d+)\.(\d+)(?:\.\d+)?$/); return m ? [+m[1], +m[2]] : null; };
+  const cmp = (a, b) => (a[0] - b[0]) || (a[1] - b[1]);
+  const runtime = parse(runtimeBranch);
+  if (!runtime) return null;
+  if (loadFoldersXml) {
+    const text = String(loadFoldersXml).replace(/<!--[\s\S]*?-->/g, '');
+    const body = (text.match(/<loadFolders\b[^>]*>([\s\S]*)<\/loadFolders\s*>/i) || [])[1];
+    const blocks = {};
+    if (body != null) {
+      for (const m of body.matchAll(/<([A-Za-z][\w.]*)\s*>([\s\S]*?)<\/\1\s*>|<([A-Za-z][\w.]*)\s*\/>/g)) {
+        let key = (m[1] || m[3]).toLowerCase();
+        if (key.startsWith('v')) key = key.slice(1);
+        if (!blocks[key]) blocks[key] = [];
+        for (const li of (m[2] || '').matchAll(/<li\b([^>]*)>([^<]*)<\/li>/g)) {
+          const ids = name => {
+            const attr = li[1].match(new RegExp('\\b' + name + '\\s*=\\s*"([^"]*)"'));
+            return attr ? attr[1].split(',').map(id => id.trim()).filter(Boolean) : null;
+          };
+          const entry = { folder: li[2].trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') };
+          const anyOf = ids('IfModActive'), allOf = ids('IfModActiveAll'), noneOf = ids('IfModNotActive');
+          if (anyOf) entry.anyOf = anyOf;
+          if (allOf) entry.allOf = allOf;
+          if (noneOf) entry.noneOf = noneOf;
+          blocks[key].push(entry);
+        }
+      }
+    }
+    const keys = Object.keys(blocks);
+    if (keys.length) {
+      const applicable = keys.filter(k => k !== 'default' && k.indexOf('.') >= 0
+        && parse(k) && cmp(parse(k), runtime) <= 0).sort().reverse();
+      const chosen = applicable.length ? applicable[0] : (blocks.default ? 'default' : null);
+      if (chosen) {
+        const branches = [];
+        for (const entry of blocks[chosen]) {
+          const first = entry.folder.split('/')[0];
+          if (/^\d+\.\d+$/.test(first) && branches.indexOf(first) < 0) branches.push(first);
+        }
+        return { branches, source: 'loadFolders', folders: blocks[chosen] };
+      }
+    }
+  }
+  const dirs = (Array.isArray(versionDirs) ? versionDirs : []).filter(v => parse(v));
+  if (dirs.indexOf(runtimeBranch) >= 0) return { branches: [runtimeBranch], source: 'default' };
+  const sorted = dirs.slice().sort((a, b) => cmp(parse(a), parse(b)));
+  const lower = sorted.filter(v => cmp(parse(v), runtime) <= 0);
+  const pick = lower.length ? lower[lower.length - 1] : sorted[0];
+  return { branches: pick ? [pick] : [], source: 'default' };
+}
+
 // Finds TraitDef / GeneDef / BackstoryDef / prosthetic HediffDef blocks under a
 // directory tree (plus the Steam workshop). Runs ASYNC in batches with yields so
 // the main process never blocks, and emits 'trait-gene-scan-progress' events.
@@ -1121,6 +1186,8 @@ ipcMain.handle('scan-trait-gene-defs', async (event, dirPath, options) => {
     if (!versionMatch) return null;
     const assemblyCandidates = [
       pathMod.join(dirPath, 'RimWorldWin64_Data', 'Managed', 'Assembly-CSharp.dll'),
+      // 1.7 (Waylith Engine) ships the game assembly in the install root.
+      pathMod.join(dirPath, 'Assembly-CSharp.dll'),
       pathMod.join(dirPath, 'RimWorldLinux_Data', 'Managed', 'Assembly-CSharp.dll'),
       pathMod.join(dirPath, 'RimWorldMac.app', 'Contents', 'Resources', 'Data',
         'Managed', 'Assembly-CSharp.dll'),
@@ -1659,10 +1726,16 @@ ipcMain.handle('scan-trait-gene-defs', async (event, dirPath, options) => {
 
   // ── Phase 1: collect xml file paths (async, yields per directory) ──
   const xmlFiles = [];
+  const versionFolderParents = [];
   const walk = async (dir, depth) => {
     if (depth > 9) return;
     let entries;
     try { entries = await fsp.readdir(dir, { withFileTypes: true }); } catch (_) { return; }
+    const versionDirs = entries.filter(e => e.isDirectory() && /^\d+\.\d+$/.test(e.name)).map(e => e.name);
+    const loadFoldersEntry = entries.find(e => !e.isDirectory() && e.name.toLowerCase() === 'loadfolders.xml');
+    if (versionDirs.length || loadFoldersEntry) {
+      versionFolderParents.push({ dir, versionDirs, loadFoldersFile: loadFoldersEntry ? pathMod.join(dir, loadFoldersEntry.name) : null });
+    }
     for (const e of entries) {
       const full = pathMod.join(dir, e.name);
       if (e.isDirectory()) {
@@ -1680,6 +1753,24 @@ ipcMain.handle('scan-trait-gene-defs', async (event, dirPath, options) => {
   }
   sendProgress('listing', 0, 0);
   for (const r of roots) { await walk(r, 0); await yieldToMain(); }
+
+  // Per mod root, the version folder(s) RimWorld would load for this runtime, so
+  // renderer parsers keep 1.6-only mods on 1.7 and drop superseded folders.
+  const runtimeBranchMatch = runtimeFingerprint && String(runtimeFingerprint.version || '').match(/^(\d+\.\d+)/);
+  const versionFolderResolution = runtimeBranchMatch ? { runtimeBranch: runtimeBranchMatch[1], roots: {} } : null;
+  if (versionFolderResolution) {
+    for (const parent of versionFolderParents) {
+      let loadFoldersXml = null;
+      if (parent.loadFoldersFile) {
+        try { loadFoldersXml = await fsp.readFile(parent.loadFoldersFile, 'utf-8'); } catch (_) { loadFoldersXml = null; }
+      }
+      const resolved = resolveModLoadBranches(parent.versionDirs, loadFoldersXml, versionFolderResolution.runtimeBranch);
+      if (resolved) {
+        const key = parent.dir.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+        versionFolderResolution.roots[key] = resolved;
+      }
+    }
+  }
 
   // ── Phase 2: stat + (cache-or-read) + extract, in async batches ──
   let traits = '<Defs>\n', genes = '<Defs>\n', backstories = '<Defs>\n', hediffs = '<Defs>\n', allHediffs = '<Defs>\n', relationDefs = '<Defs>\n', passionDefs = '<Defs>\n', memeDefs = '<Defs>\n', ritualPreceptDefs = '<Defs>\n', rolePreceptDefs = '<Defs>\n';
@@ -1770,7 +1861,7 @@ ipcMain.handle('scan-trait-gene-defs', async (event, dirPath, options) => {
     raceThingDefsXml: raceThingDefs, workTypeDefsXml: workTypeDefs,
     workGiverDefsXml: workGiverDefs, defSources, definitionSources,
     definitionUncertainty, requirementUncertainty, effectivenessUncertainty,
-    providerFingerprint, runtimeFingerprint,
+    providerFingerprint, runtimeFingerprint, versionFolderResolution,
     scannerCacheVersion: CACHE_VERSION, traitFiles, geneFiles, backstoryFiles,
     hediffFiles, totalScanned: total, reusedFromCache: reusedCount,
     freshlyRead: readCount };

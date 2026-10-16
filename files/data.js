@@ -1198,6 +1198,61 @@ function parseRitualsFromXML(xmlString) {
   return results;
 }
 
+// Decide whether a scanned definition from a mod version folder (e.g. Mod/1.6/Defs)
+// is one RimWorld would load for the detected runtime. RimWorld loads the exact
+// version folder when present, otherwise the nearest lower one (or the matching
+// LoadFolders.xml entry); the scanner resolves that per mod root and passes it in
+// as versionFolderResolution. Without a resolution (older scan results) the
+// previous exact-branch rule applies. Files outside version folders always load.
+function _normaliseScanPath(value) {
+  return String(value || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+}
+function _versionFolderMatchesRuntime(file, runtimeBranch, resolution) {
+  if (!file || !runtimeBranch) return true;
+  const match = String(file).match(/^(.*?)[\\/](1\.\d+)[\\/]/);
+  if (!match) return true;
+  const roots = resolution && resolution.runtimeBranch === runtimeBranch
+    && resolution.roots && typeof resolution.roots === 'object' ? resolution.roots : null;
+  const entry = roots ? roots[_normaliseScanPath(match[1])] : null;
+  if (entry && Array.isArray(entry.branches)) return entry.branches.indexOf(match[2]) >= 0;
+  return match[2] === runtimeBranch;
+}
+
+// For a mod with a usable LoadFolders.xml, RimWorld loads Defs only from the
+// listed folders (decompiled ModContentPack.InitLoadFolders), and entries can carry
+// IfModActive / IfModActiveAll / IfModNotActive conditions (LoadFolder.ShouldLoad;
+// package ids compare case-insensitively and ignore the "_steam" suffix).
+// Returns null when the file is not governed by LoadFolders or sits under an
+// unconditional entry; 'notLoaded' when it is under no listed folder or every
+// listed folder holding it fails its condition against the imported save's exact
+// mod list; 'loaded' when one passes; 'unknown' when the mod list is not available.
+function _loadFolderActivation(file, runtimeBranch, resolution, activePackages) {
+  if (!file || !resolution || !resolution.roots || resolution.runtimeBranch !== runtimeBranch) return null;
+  const path = _normaliseScanPath(file);
+  let dir = path, root = null, entry = null;
+  for (let cut = dir.lastIndexOf('/'); cut > 0; cut = dir.lastIndexOf('/')) {
+    dir = dir.slice(0, cut);
+    const candidate = resolution.roots[dir];
+    if (candidate && candidate.source === 'loadFolders' && Array.isArray(candidate.folders)) {
+      root = dir; entry = candidate; break;
+    }
+  }
+  if (!entry) return null;
+  const rel = path.slice(root.length + 1);
+  const holders = entry.folders.filter(f => f && typeof f.folder === 'string'
+    && rel.indexOf((f.folder ? f.folder.toLowerCase() + '/' : '') + 'defs/') === 0);
+  const conditional = f => !!(f.anyOf || f.allOf || f.noneOf);
+  if (!holders.length) return 'notLoaded';
+  if (holders.some(f => !conditional(f))) return null;
+  if (!activePackages || activePackages.completeness !== 'complete') return 'unknown';
+  const id = value => String(value || '').trim().toLowerCase().replace(/_steam$/, '');
+  const active = new Set((activePackages.ids || []).map(id));
+  const shouldLoad = f => (!f.anyOf || f.anyOf.some(x => active.has(id(x))))
+    && (!f.allOf || f.allOf.every(x => active.has(id(x))))
+    && (!f.noneOf || !f.noneOf.some(x => active.has(id(x))));
+  return holders.some(shouldLoad) ? 'loaded' : 'notLoaded';
+}
+
 // Parse installed ideology role PreceptDefs into exact, definition-driven role
 // records. Active-package and game-version filtering prevents stale workshop
 // version folders from overriding the definitions used by the imported save.
@@ -1304,11 +1359,8 @@ function parseRolesFromXML(xmlString, options) {
     const sources = sourceMap[key];
     return Array.isArray(sources) ? sources[occurrence] || null : null;
   };
-  const sourceMatchesRuntime = source => {
-    if (!source || !source.file || !runtimeBranch) return true;
-    const branch = String(source.file).match(/[\\/](1\.\d+)[\\/]/);
-    return !branch || branch[1] === runtimeBranch;
-  };
+  const sourceMatchesRuntime = source => !source
+    || _versionFolderMatchesRuntime(source.file, runtimeBranch, opts.versionFolderResolution);
   const counts = {};
   const raw = [];
   for (const node of doc.querySelectorAll('PreceptDef')) {
@@ -1322,9 +1374,13 @@ function parseRolesFromXML(xmlString, options) {
     const modId = source && source.modId ? String(source.modId).toLowerCase() : null;
     if (active.completeness === 'complete' && modId && !activeIds.has(modId)) continue;
     if (!sourceMatchesRuntime(source)) continue;
+    const loadGate = source ? _loadFolderActivation(source.file, runtimeBranch,
+      opts.versionFolderResolution, active) : null;
+    if (loadGate === 'notLoaded') continue;
     const preceptClass = _textDirect(node, 'preceptClass') || '';
     const effects = parseEffects(node);
     const reasons = effects.malformed ? ['unparseableRoleEffect'] : [];
+    if (loadGate === 'unknown') reasons.push('loadFolderActivationUnknown');
     raw.push({
       defName: defName || null,
       abstractName,
@@ -1931,11 +1987,15 @@ function parseBackstoriesFromXML(xmlString, options) {
     const source = ((opts.sourceMap || {})[key] || [])[occurrence];
     if (source && active.completeness === 'complete' && source.modId
       && !activeIds.has(String(source.modId).toLowerCase())) continue;
-    const branch = source && String(source.file || '').match(/[\\/](1\.\d+)[\\/]/);
-    if (branch && version && branch[1] !== version[1]) continue;
+    if (source && version && !_versionFolderMatchesRuntime(source.file, version[1],
+      opts.versionFolderResolution)) continue;
+    const loadGate = source && version ? _loadFolderActivation(source.file, version[1],
+      opts.versionFolderResolution, active) : null;
+    if (loadGate === 'notLoaded') continue;
     const required = String(b.getAttribute('MayRequire') || '').split(',').map(id => id.trim().toLowerCase()).filter(Boolean);
     if (required.length && active.completeness === 'complete' && !required.every(id => activeIds.has(id))) continue;
     const reasons = required.length && active.completeness !== 'complete' ? ['backstoryActivationUnknown'] : [];
+    if (loadGate === 'unknown') reasons.push('loadFolderActivationUnknown');
     const uncertainty = opts.uncertainty || {};
     reasons.push(...(((uncertainty.byType || {}).BackstoryDef || {})[key] || []),
       ...((uncertainty.dataset || {}).BackstoryDef || []));

@@ -7,18 +7,19 @@ name: Release
 #   git push origin v1.3.37
 #
 # The .exe is attached to the release, not committed to the repo.
+# The build only runs after the full automated test suite passes, and nothing is
+# published if the tests, the release asset guard or the packaged-app check fail.
 
 on:
   push:
     tags:
       - 'v*'
 
-permissions:
-  contents: write   # needed to create the release
-
 jobs:
-  build-windows:
+  test:
     runs-on: windows-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -32,6 +33,29 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Run full test suite
+        run: node test/run-tests.js
+
+  build-windows:
+    needs: test
+    runs-on: windows-latest
+    permissions:
+      contents: write   # needed to create the release
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # `npm run build` runs the release asset guard first (prebuild) and checks
+      # the packaged app.asar afterwards (postbuild); either failure stops the job.
       - name: Build portable exe
         run: npm run build
 

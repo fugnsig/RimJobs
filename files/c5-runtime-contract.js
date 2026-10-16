@@ -331,4 +331,79 @@ const C5RuntimeContract = (() => {
 });
 })();
 
+/**
+ * Exact game builds whose code is verified to match the contract above. A build
+ * is selected only by its full identity: version, revision, display version and
+ * Assembly-CSharp.dll SHA-256. Any other build, including later 1.7 betas or a
+ * build without an assembly hash, has no contract and falls back to the
+ * legacy-compatible values instead of borrowing these formulas.
+ *
+ * 1.7.4976 rev1043 is a verified-equivalent build. Its decompiled assembly was
+ * compared with every C# fact in the 1.6.4871 rev590 contract (SkillRecord
+ * defaults, clamp, aptitude, learn rates and saturation; the StatWorker phase
+ * order and FinalizeValue; PawnCapacityOffset/Factor; the StatPart and SkillNeed
+ * classes used by the supported StatDefs). All Def XML the contract reads was
+ * byte-for-byte unchanged. Evidence: docs/RIMWORLD-1.7-COMPATIBILITY.md (R-3).
+ */
+const C5VerifiedRuntimes = (() => {
+  function deepFreeze(value) {
+    if (!value || typeof value !== 'object' || Object.isFrozen(value)) return value;
+    Object.values(value).forEach(deepFreeze);
+    return Object.freeze(value);
+  }
+
+  const builds = deepFreeze([
+    {
+      runtime: C5RuntimeContract.runtime,
+      basis: 'audited',
+      evidence: 'C5 runtime audit of the installed 1.6.4871 rev590 Assembly-CSharp.dll',
+    },
+    {
+      runtime: {
+        version: '1.7.4976',
+        revision: 'rev1043',
+        displayVersion: '1.7.4976 rev1043',
+        assemblySha256: 'A75352BE43FF6FE20A45F014DD0969E90842EE6468C60655D02B9F5138EB69E7',
+      },
+      basis: 'verifiedEquivalent',
+      equivalentTo: C5RuntimeContract.runtime.displayVersion,
+      evidence: 'Decompiled 1.7.4976 rev1043 assembly compared with every C# fact in the '
+        + '1.6.4871 rev590 contract; contract Def XML unchanged (docs/RIMWORLD-1.7-COMPATIBILITY.md R-3)',
+    },
+  ]);
+
+  const contracts = new Map();
+  function contractFor(build) {
+    if (build.runtime === C5RuntimeContract.runtime) return C5RuntimeContract;
+    if (!contracts.has(build)) {
+      const copy = JSON.parse(JSON.stringify(C5RuntimeContract));
+      copy.runtime = JSON.parse(JSON.stringify(build.runtime));
+      copy.passions.vanillaProvider.runtimeFingerprint = build.runtime.displayVersion;
+      contracts.set(build, deepFreeze(copy));
+    }
+    return contracts.get(build);
+  }
+
+  const sameIdentity = (actual, expected) => actual.displayVersion === expected.displayVersion
+    && actual.version === expected.version && actual.revision === expected.revision;
+  const sameAssembly = (actual, expected) => typeof actual.assemblySha256 === 'string'
+    && actual.assemblySha256.toUpperCase() === expected.assemblySha256.toUpperCase();
+
+  // Returns { build, contract } for an exactly matching build, otherwise
+  // { build: null, contract: null, versionKnown } where versionKnown says whether
+  // only the assembly hash differed from a verified build.
+  function select(actual) {
+    if (!actual || typeof actual !== 'object') return { build: null, contract: null, versionKnown: false };
+    for (const build of builds) {
+      if (sameIdentity(actual, build.runtime) && sameAssembly(actual, build.runtime)) {
+        return { build, contract: contractFor(build), versionKnown: true };
+      }
+    }
+    return { build: null, contract: null,
+      versionKnown: builds.some(build => sameIdentity(actual, build.runtime)) };
+  }
+
+  return Object.freeze({ builds, select });
+})();
+
 if (typeof module !== 'undefined' && module.exports) module.exports = C5RuntimeContract;

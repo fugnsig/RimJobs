@@ -606,6 +606,7 @@ Object.assign(App, {
             activePackageResolution: this.state.activePackageResolution,
             uncertainty: c3Uncertainty,
             runtimeFingerprint: result.runtimeFingerprint || null,
+            versionFolderResolution: result.versionFolderResolution || null,
           });
           this.state.scannedRoles = parsedRoles;
           rolesFound = Object.keys(parsedRoles).length;
@@ -700,6 +701,7 @@ Object.assign(App, {
           uncertainty: c3Uncertainty,
           activePackageResolution: this.state.activePackageResolution,
           runtimeFingerprint: result.runtimeFingerprint || null,
+          versionFolderResolution: result.versionFolderResolution || null,
         });
         for (const [id, bs] of Object.entries(parsedBs)) {
           if (bs.desc) {

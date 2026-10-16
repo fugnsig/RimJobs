@@ -6,28 +6,29 @@ const C5DefinitionSnapshotFactory = (() => {
     return Object.freeze(value);
   }
 
+  // Only an exact verified build (C5VerifiedRuntimes) gets a contract. Anything
+  // else is incompatible and C5 consumers fall back to legacy-compatible values.
   function runtimeCompatibility(provider) {
     const expected = C5RuntimeContract.runtime;
+    const verified = C5VerifiedRuntimes.builds.map(build => build.runtime);
     const actual = provider && provider.runtimeFingerprint;
     if (!actual || typeof actual !== 'object') {
-      return freeze({ state: 'unknown', reason: 'missingRuntimeFingerprint', expected, actual: null });
+      return freeze({ state: 'unknown', reason: 'missingRuntimeFingerprint', expected, verified, actual: null });
     }
-    const versionMatches = actual.displayVersion === expected.displayVersion
-      && actual.version === expected.version && actual.revision === expected.revision;
-    const assemblyMatches = typeof actual.assemblySha256 === 'string'
-      && actual.assemblySha256.toUpperCase() === expected.assemblySha256.toUpperCase();
-    if (!versionMatches || !assemblyMatches) {
-      return freeze({ state: 'incompatible', reason: !versionMatches
-        ? 'runtimeVersionMismatch' : 'runtimeAssemblyMismatch', expected, actual });
+    const selection = C5VerifiedRuntimes.select(actual);
+    if (!selection.contract) {
+      return freeze({ state: 'incompatible', reason: selection.versionKnown
+        ? 'runtimeAssemblyMismatch' : 'runtimeVersionMismatch', expected, verified, actual });
     }
-    return freeze({ state: 'compatible', reason: null, expected, actual });
+    return freeze({ state: 'compatible', reason: null, expected: selection.build.runtime,
+      verified, actual, basis: selection.build.basis });
   }
 
   function createSnapshot(effectivenessProvider) {
     if (!effectivenessProvider || effectivenessProvider.pawnIndependent !== true) return null;
     if (runtimeCompatibility(effectivenessProvider).state !== 'compatible') return null;
-    return EffectivenessDefinitionRegistry.createSnapshot(
-      effectivenessProvider, C5RuntimeContract);
+    const contract = C5VerifiedRuntimes.select(effectivenessProvider.runtimeFingerprint).contract;
+    return EffectivenessDefinitionRegistry.createSnapshot(effectivenessProvider, contract);
   }
 
   return Object.freeze({ runtimeCompatibility, createSnapshot });

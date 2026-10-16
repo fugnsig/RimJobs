@@ -40,9 +40,7 @@ docs/*.md
 *.md
 !README.md
 !docs/screenshots/README.md
+!docs/RIMWORLD-1.7-COMPATIBILITY.md
 
 # Local dev tools and assets
 /tools/
-files/fonts/
-files/perf.js
-test/
