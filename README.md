@@ -99,7 +99,7 @@ Plus a **gene-aware shift planner** (with UV sensitivity and couple sleep alignm
 Short answer: yes, and you can verify every line yourself.
 
 - **It is fully offline.** Everything is stored locally on your machine. RimJobs never touches the network, has no telemetry, and never sees your data - enforced at the Chromium layer with sandboxed windows, Content Security Policy headers and blocked network requests.
-- **Open source.** The entire app is in this repo. If you would rather not trust a binary from a stranger, [build it yourself](#build-from-source).
+- **Source available.** The entire app is in this repo. If you would rather not trust a binary from a stranger, [build it yourself](#build-from-source).
 - **"Windows protected your PC"?** That is expected. RimJobs is not code-signed, so Microsoft SmartScreen flags it on first run. Code-signing certificates cost hundreds of dollars a year, and this is a free hobby project, so paying for one isn't on the cards. Click **More info**, then **Run anyway**, and scan it with whatever you like.
 - **Why administrator?** So it can capture its overlay hotkeys (like `F12`) while RimWorld holds keyboard focus. RimJobs requests administrator privileges at startup, including when RimWorld runs in windowed mode.
 - **Crash resilience.** If a renderer out-of-memory crash follows at least two GPU process failures, RimJobs enables software rendering on the next launch and offers a safe restart. Other renderer crashes offer Reload or Close; low memory alone does not trigger software rendering.
@@ -153,7 +153,7 @@ RimJobs is a fan project and is not affiliated with, endorsed by, or associated 
 
 ## License
 
-[CC BY-NC-SA 4.0](LICENSE) © Brodie Zotti: free to share and adapt for non-commercial use, with credit, and adaptations stay under the same licence. No selling. Earlier releases remain MIT.
+[CC BY-NC-SA 4.0](LICENSE) © Brodie Zotti: free to share and adapt for non-commercial use, with credit, and adaptations stay under the same licence. No selling. Releases up to v1.3.38 remain MIT.
 
 ---
 
