@@ -153,7 +153,7 @@ RimJobs is a fan project and is not affiliated with, endorsed by, or associated 
 
 ## License
 
-[CC BY-NC-SA 4.0](LICENSE) © Brodie Zotti: free to share and adapt for non-commercial use, with credit, and adaptations stay under the same licence. No selling. Releases up to v1.3.38 remain MIT.
+[CC BY-NC-SA 4.0](LICENSE) © Brodie Zotti: free to share and adapt for non-commercial use, with credit, and adaptations stay under the same licence. Releases up to v1.3.38 remain MIT.
 
 ---
 
