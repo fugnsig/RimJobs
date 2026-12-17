@@ -154,13 +154,13 @@ module.exports = async function run() {
   check('[blueprint] buildBlueprintXML preserves South rotation (2) and separates distinct inst beds',
     rotMatches.length === 2);
 
-  // 6. Legal tab consistency (MIT licence, third-party notices, guarded external links)
+  // 6. Legal tab consistency (CC BY-NC-SA 4.0 licence, third-party notices, guarded external links)
   const tabsSrc = fs.readFileSync(path.join(root, 'files', 'app-tabs.js'), 'utf8');
   const legalStart = tabsSrc.indexOf('renderLegal()');
   const legalEnd = tabsSrc.indexOf('renderHelp()', legalStart);
   const legalBlock = legalStart >= 0 && legalEnd > legalStart ? tabsSrc.slice(legalStart, legalEnd) : '';
-  check('[legal] Legal tab states MIT Licence and does not claim All rights reserved',
-    legalBlock.includes('MIT Licence') && !legalBlock.includes('All rights reserved'));
+  check('[legal] Legal tab states the CC BY-NC-SA 4.0 Licence and does not claim All rights reserved',
+    legalBlock.includes('Attribution-NonCommercial-ShareAlike 4.0') && !legalBlock.includes('All rights reserved'));
   check('[legal] Legal tab credits Electron, Chromium, Koffi, and discloses WH_KEYBOARD_LL + offline blocking',
     legalBlock.includes('Electron') && legalBlock.includes('Koffi') && legalBlock.includes('WH_KEYBOARD_LL') && legalBlock.includes('blocks external network requests'));
   check('[legal] Legal tab guards external links through _openExternalLink',

@@ -10,7 +10,7 @@ Get your mind and colony out of the gutter. Import your real `.rws` save and get
 
 ![platform](https://img.shields.io/badge/platform-Windows-blue)
 ![built with Electron](https://img.shields.io/badge/built%20with-Electron-47848F)
-![license](https://img.shields.io/badge/license-MIT-green)
+![license](https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-green)
 [![Ko-fi](https://img.shields.io/badge/Support-Ko--fi-FF5E5B?logo=kofi&logoColor=white)](https://ko-fi.com/rimjobs)
 
 <img src="docs/screenshots/hero.png" alt="RimJobs overlaid on a live RimWorld colony" width="820">
@@ -153,7 +153,7 @@ RimJobs is a fan project and is not affiliated with, endorsed by, or associated 
 
 ## License
 
-[MIT](LICENSE) © Brodie Zotti
+[CC BY-NC-SA 4.0](LICENSE) © Brodie Zotti: free to share and adapt for non-commercial use, with credit, and adaptations stay under the same licence. No selling. Earlier releases remain MIT.
 
 ---
 

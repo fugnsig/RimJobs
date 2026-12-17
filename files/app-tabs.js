@@ -974,8 +974,8 @@ Object.assign(App, {
         <div class="settings-card" style="margin-bottom:var(--gap-lg)">
           <div class="section-title section-title--sm">Licence &amp; Open Source</div>
           <p style="font-size:var(--f-sm); color:var(--text2); line-height:1.7; margin:8px 0 0">
-            RimJobs is free, open-source software released under the <strong>MIT Licence</strong> (Copyright &copy; 2026 Brodie Zotti).
-            You are free to use, copy, modify, merge, publish, and distribute it under the terms of the MIT Licence bundled with the repository.
+            RimJobs is free software released under the <strong>Creative Commons Attribution-NonCommercial-ShareAlike 4.0 Licence</strong> (Copyright &copy; 2026 Brodie Zotti).
+            You may share and adapt it for non-commercial purposes, with credit, and adaptations must be shared under the same licence. It may not be sold. Full terms are in the LICENSE file bundled with the repository.
           </p>
           <p style="font-size:var(--f-sm); color:var(--text2); line-height:1.7; margin:8px 0 0">
             The packaged desktop application bundles the following third-party open-source components:
@@ -1082,7 +1082,7 @@ Object.assign(App, {
             <a href="https://ko-fi.com/rimjobs" ${extAttrs}
                style="display:inline-flex; align-items:center; gap:6px; padding:6px 14px; border-radius:999px; background:var(--accent); color:#1a1a1a; text-decoration:none; font-weight:800; font-size:var(--f-xs)">&#9829; Support RimJobs on Ko-fi</a>
           </div>
-          <div>&copy; 2026 Brodie Zotti &middot; Released under the MIT Licence.</div>
+          <div>&copy; 2026 Brodie Zotti &middot; Released under CC BY-NC-SA 4.0.</div>
         </div>
       </div>
     `;
