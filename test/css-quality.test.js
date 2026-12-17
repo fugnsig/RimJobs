@@ -7,10 +7,10 @@ module.exports = function run() {
     total++;
     if (!condition) { failures++; console.log('  FAIL', label); }
   };
-  const css = fs.readFileSync(path.join(__dirname, '..', 'files', 'styles.css'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'files', 'styles.css'), 'utf8').replace(/\r\n/g, '\n');
   const js = fs.readdirSync(path.join(__dirname, '..', 'files'))
     .filter(name => name.endsWith('.js'))
-    .map(name => fs.readFileSync(path.join(__dirname, '..', 'files', name), 'utf8'))
+    .map(name => fs.readFileSync(path.join(__dirname, '..', 'files', name), 'utf8').replace(/\r\n/g, '\n'))
     .join('\n');
   const count = (source, pattern) => (source.match(pattern) || []).length;
 

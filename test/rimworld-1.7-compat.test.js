@@ -27,7 +27,7 @@ module.exports = async function run() {
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
   // -- A. Scanner load-folder resolution (pure function extracted from main.js) --
-  const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+  const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8').replace(/\r\n/g, '\n');
   const start = main.indexOf('function resolveModLoadBranches(');
   const end = main.indexOf('\n}\n', start) + 2;
   ok(start > 0 && end > start, 'V17-A00 resolveModLoadBranches exists in main.js');
