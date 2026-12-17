@@ -290,8 +290,7 @@ const PermissionResolver = (() => {
       const candidates = Array.isArray(item.candidateTargets) ? item.candidateTargets : [];
       if (!candidates.length) continue;
       const outcomes = candidates.map(candidate => candidateOutcome(candidate, jobId, policy));
-      const hasFailed = outcomes.includes('failed');
-      if (!hasFailed) continue;
+      if (outcomes.every(outcome => outcome === 'satisfied')) continue;
       const result = outcomes.every(outcome => outcome === 'failed') ? 'failed' : 'unknown';
       evaluations.push(makeEvaluation({
         evaluationId: 'permission:unresolved:' + i,

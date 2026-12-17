@@ -27,6 +27,8 @@ const KBDLLHOOKSTRUCT = koffi.struct('KBDLLHOOKSTRUCT', {
 // ─── Function prototypes ───
 const GetKeyState = user32.func('int16 __stdcall GetKeyState(int nVirtKey)');
 const MapVirtualKeyW = user32.func('uint32 __stdcall MapVirtualKeyW(uint32 uCode, uint32 uMapType)');
+const GetKeyboardLayout = user32.func('void* __stdcall GetKeyboardLayout(uint32 idThread)');
+const ToUnicodeEx = user32.func('int __stdcall ToUnicodeEx(uint32 wVirtKey, uint32 wScanCode, uint8 *lpKeyState, uint16 *pwszBuff, int cchBuff, uint32 wFlags, void* dwhkl)');
 const ToUnicode = user32.func('int __stdcall ToUnicode(uint32 wVirtKey, uint32 wScanCode, uint8 *lpKeyState, uint16 *pwszBuff, int cchBuff, uint32 wFlags)');
 
 // ─── Low-level hook API ───
@@ -113,24 +115,50 @@ const passiveDown = new Set();
 let hookHandle = null;
 let hookCallbackRef = null;
 
-// Track modifier state ourselves since we swallow the messages
-let modShift = false;
-let modCtrl = false;
-let modAlt = false;
+// Track left/right modifier keys separately so releasing one side does not drop the other
+const heldShift = new Set();
+const heldCtrl = new Set();
+const heldAlt = new Set();
+const isShiftHeld = () => heldShift.size > 0;
+const isCtrlHeld = () => heldCtrl.size > 0;
+const isAltHeld = () => heldAlt.size > 0;
 
 function resolveChar(vk) {
   const capsLock = !!(GetKeyState(VK_CAPITAL) & 0x0001);
   const scanCode = MapVirtualKeyW(vk, 0);
+  const shift = isShiftHeld();
+  const ctrl = isCtrlHeld();
+  const alt = isAltHeld();
 
   // Build keyboard state buffer using our tracked modifier state
   const keyState = Buffer.alloc(256);
-  if (modShift) { keyState[VK_SHIFT] = 0x80; keyState[VK_LSHIFT] = 0x80; }
-  if (modCtrl) keyState[VK_CONTROL] = 0x80;
-  if (modAlt) keyState[VK_MENU] = 0x80;
+  if (shift) {
+    keyState[VK_SHIFT] = 0x80;
+    if (heldShift.has(VK_LSHIFT) || heldShift.has(VK_SHIFT)) keyState[VK_LSHIFT] = 0x80;
+    if (heldShift.has(VK_RSHIFT)) keyState[VK_RSHIFT] = 0x80;
+  }
+  if (ctrl) {
+    keyState[VK_CONTROL] = 0x80;
+    if (heldCtrl.has(VK_LCONTROL) || heldCtrl.has(VK_CONTROL)) keyState[VK_LCONTROL] = 0x80;
+    if (heldCtrl.has(VK_RCONTROL)) keyState[VK_RCONTROL] = 0x80;
+  }
+  if (alt) {
+    keyState[VK_MENU] = 0x80;
+    if (heldAlt.has(VK_LMENU) || heldAlt.has(VK_MENU)) keyState[VK_LMENU] = 0x80;
+    if (heldAlt.has(VK_RMENU)) keyState[VK_RMENU] = 0x80;
+  }
   if (capsLock) keyState[VK_CAPITAL] = 0x01;
 
   const charBuf = Buffer.alloc(8);
-  const result = ToUnicode(vk, scanCode, keyState, charBuf, 4, 0);
+  // Flag 0x4 (Windows 10 1607+): do not modify system keyboard dead-key state
+  let result;
+  try {
+    const hkl = GetKeyboardLayout(0);
+    result = ToUnicodeEx(vk, scanCode, keyState, charBuf, 4, 0x4, hkl);
+  } catch (_) {
+    result = ToUnicode(vk, scanCode, keyState, charBuf, 4, 0);
+    if (result < 0) ToUnicode(vk, scanCode, keyState, charBuf, 4, 0);
+  }
   let char = '';
   if (result > 0) {
     const raw = charBuf.toString('utf16le').slice(0, result);
@@ -138,12 +166,8 @@ function resolveChar(vk) {
     // They get handled by key name (VK_MAP) instead of as printable chars.
     if (raw.charCodeAt(0) >= 0x20) char = raw;
   }
-  // Dead key: flush state
-  if (result < 0) {
-    ToUnicode(vk, scanCode, keyState, charBuf, 4, 0);
-  }
 
-  return { char, shift: modShift, ctrl: modCtrl, alt: modAlt, capsLock, scanCode };
+  return { char, shift, ctrl, alt, capsLock, scanCode };
 }
 
 function fireEvent(vk, type, injected = false) {
@@ -246,13 +270,13 @@ function hookProc(nCode, wParam, lParam) {
 
   // Update modifier tracking BEFORE resolving char
   if (isDown) {
-    if (MODIFIER_SHIFT.has(vk)) modShift = true;
-    if (MODIFIER_CTRL.has(vk)) modCtrl = true;
-    if (MODIFIER_ALT.has(vk)) modAlt = true;
+    if (MODIFIER_SHIFT.has(vk)) heldShift.add(vk);
+    if (MODIFIER_CTRL.has(vk)) heldCtrl.add(vk);
+    if (MODIFIER_ALT.has(vk)) heldAlt.add(vk);
   } else if (isUp) {
-    if (MODIFIER_SHIFT.has(vk)) modShift = false;
-    if (MODIFIER_CTRL.has(vk)) modCtrl = false;
-    if (MODIFIER_ALT.has(vk)) modAlt = false;
+    if (MODIFIER_SHIFT.has(vk)) heldShift.delete(vk);
+    if (MODIFIER_CTRL.has(vk)) heldCtrl.delete(vk);
+    if (MODIFIER_ALT.has(vk)) heldAlt.delete(vk);
   }
 
   // Fire events for non-modifier keys
@@ -267,7 +291,7 @@ function hookProc(nCode, wParam, lParam) {
 }
 
 function installHook() {
-  if (hookHandle) return;
+  if (hookHandle) return true;
 
   hookCallbackRef = koffi.register(hookProc, koffi.pointer(HOOKPROC));
 
@@ -276,9 +300,14 @@ function installHook() {
 
   if (hookHandle) {
     console.log('[keyboard-hook] Low-level keyboard hook installed');
-  } else {
-    console.error('[keyboard-hook] FAILED to install low-level keyboard hook!');
+    return true;
   }
+  if (hookCallbackRef) {
+    try { koffi.unregister(hookCallbackRef); } catch (_) {}
+    hookCallbackRef = null;
+  }
+  console.error('[keyboard-hook] FAILED to install low-level keyboard hook!');
+  return false;
 }
 
 function uninstallHook() {
@@ -297,17 +326,17 @@ function uninstallHook() {
 
 function install(callback) {
   onKeyCallback = callback;
-  installHook();
-  console.log('[keyboard-hook] Native input ready (LL hook active)');
-  return true;
+  const ok = installHook();
+  if (ok) console.log('[keyboard-hook] Native input ready (LL hook active)');
+  return ok;
 }
 
 function startCapture() {
   capturing = true;
 
-  modShift = false;
-  modCtrl = false;
-  modAlt = false;
+  heldShift.clear();
+  heldCtrl.clear();
+  heldAlt.clear();
   // A held passive hotkey (Q/E) won't get its keyup in the capturing branch, which
   // would leave it stuck "down" and block future rotation. Reset on every transition.
   passiveDown.clear();
@@ -317,9 +346,9 @@ function startCapture() {
 function stopCapture() {
   capturing = false;
 
-  modShift = false;
-  modCtrl = false;
-  modAlt = false;
+  heldShift.clear();
+  heldCtrl.clear();
+  heldAlt.clear();
   passiveDown.clear(); // see startCapture: don't let a held hotkey get stuck "down"
   console.log('[keyboard-hook] Capture OFF, keys restored to game');
 }

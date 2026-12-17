@@ -745,34 +745,50 @@ module.exports = function run() {
     if (clip.cells['0,0'].rot !== 3) fail('[cut] struct facing not rotated (2 -> 3)');
   } catch (e) { fail('[cut] threw ' + e.message); }
 
-  // -- Real exported blueprint, if available --
-  const realDir = path.join(os.homedir(), 'AppData', 'LocalLow', 'Ludeon Studios', 'RimWorld by Ludeon Studios', 'Blueprints');
-  if (fs.existsSync(realDir)) {
-    const files = fs.readdirSync(realDir).filter(f => f.endsWith('.xml'));
-    if (files.length) {
+  // -- Committed synthetic fixture blueprint (always runs deterministically in CI) --
+  const fixtureBp = path.join(__dirname, 'fixtures', 'minimal-blueprint.xml');
+  if (fs.existsSync(fixtureBp)) {
+    total++;
+    try {
+      const xml = fs.readFileSync(fixtureBp, 'utf-8');
+      const r = App.parseBlueprintXML(xml);
+      if ((r.stats.placed + r.stats.terrain) === 0) fail('[fixture] parsed nothing from synthetic blueprint');
+      if (r.name !== 'Fixture & Hall') fail('[fixture] did not unescape XML entity in blueprint name: ' + r.name);
       total++;
-      try {
-        const xml = fs.readFileSync(path.join(realDir, files[0]), 'utf-8');
-        const r = App.parseBlueprintXML(xml);
-        console.log(`  real file: ${files[0]} -> placed=${r.stats.placed} terrain=${r.stats.terrain} unknown=${r.stats.unknown}`);
-        if ((r.stats.placed + r.stats.terrain) === 0) fail('[real] parsed nothing from a real blueprint');
-        // grid keys must all be valid coordinates
-        for (const k in r.blueprints) if (!/^-?\d+,-?\d+$/.test(k)) fail(`[real] bad grid key ${k}`);
-        // Round-trip stability. The grid holds one struct + one floor per cell,
-        // so the FIRST import legitimately collapses stacked things (e.g. a power
-        // conduit under a wall). After that normalisation the round-trip must be
-        // idempotent, and must never invent items.
-        total++;
-        const r2 = App.parseBlueprintXML(App.buildBlueprintXML(r.blueprints));
-        const r3 = App.parseBlueprintXML(App.buildBlueprintXML(r2.blueprints));
-        if (r2.stats.placed > r.stats.placed || r2.stats.terrain > r.stats.terrain) {
-          fail(`[real-roundtrip] invented items: ${r.stats.placed}/${r.stats.terrain} -> ${r2.stats.placed}/${r2.stats.terrain}`);
+      const exported = App.buildBlueprintXML(r.blueprints, { name: r.name });
+      const r2 = App.parseBlueprintXML(exported);
+      if (r2.name !== 'Fixture & Hall') fail('[fixture-roundtrip] name entity lost on round-trip');
+      if (r2.stats.placed !== r.stats.placed || r2.stats.terrain !== r.stats.terrain) {
+        fail(`[fixture-roundtrip] counts changed: ${r.stats.placed}/${r.stats.terrain} -> ${r2.stats.placed}/${r2.stats.terrain}`);
+      }
+    } catch (e) { fail('[fixture] threw ' + e.message); }
+  }
+
+  // -- Real exported blueprint, opt-in via RIMJOBS_USE_LOCAL_SAVES=1 --
+  if (process.env.RIMJOBS_USE_LOCAL_SAVES === '1') {
+    try {
+      const realDir = path.join(os.homedir(), 'AppData', 'LocalLow', 'Ludeon Studios', 'RimWorld by Ludeon Studios', 'Blueprints');
+      if (fs.existsSync(realDir)) {
+        const files = fs.readdirSync(realDir).filter(f => f.endsWith('.xml'));
+        if (files.length) {
+          total++;
+          const xml = fs.readFileSync(path.join(realDir, files[0]), 'utf-8');
+          const r = App.parseBlueprintXML(xml);
+          console.log(`  real file: ${files[0]} -> placed=${r.stats.placed} terrain=${r.stats.terrain} unknown=${r.stats.unknown}`);
+          if ((r.stats.placed + r.stats.terrain) === 0) fail('[real] parsed nothing from a real blueprint');
+          for (const k in r.blueprints) if (!/^-?\d+,-?\d+$/.test(k)) fail(`[real] bad grid key ${k}`);
+          total++;
+          const r2 = App.parseBlueprintXML(App.buildBlueprintXML(r.blueprints));
+          const r3 = App.parseBlueprintXML(App.buildBlueprintXML(r2.blueprints));
+          if (r2.stats.placed > r.stats.placed || r2.stats.terrain > r.stats.terrain) {
+            fail(`[real-roundtrip] invented items: ${r.stats.placed}/${r.stats.terrain} -> ${r2.stats.placed}/${r2.stats.terrain}`);
+          }
+          if (r3.stats.placed !== r2.stats.placed || r3.stats.terrain !== r2.stats.terrain) {
+            fail(`[real-roundtrip] not idempotent: ${r2.stats.placed}/${r2.stats.terrain} -> ${r3.stats.placed}/${r3.stats.terrain}`);
+          }
         }
-        if (r3.stats.placed !== r2.stats.placed || r3.stats.terrain !== r2.stats.terrain) {
-          fail(`[real-roundtrip] not idempotent: ${r2.stats.placed}/${r2.stats.terrain} -> ${r3.stats.placed}/${r3.stats.terrain}`);
-        }
-      } catch (e) { fail('[real] threw ' + e.message); }
-    }
+      }
+    } catch (e) { fail('[real] threw ' + e.message); }
   }
 
   return { name: 'blueprint xml interop', failures, total };

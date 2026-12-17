@@ -27,12 +27,17 @@ const Perf = {
     this._capturing = false;
     this._samples = null;
     this._counters = null;
+    this._marks = null;
     this._memSnapshots = [];
+    this._longTasks = [];
+    this._activeOp = null;
+    this._contextMapStats = { requested: 0, created: 0, reused: 0 };
   },
 
   _reset() {
     this._samples = new Map();
     this._counters = new Map();
+    this._marks = new Map();
     this._memSnapshots = [];
     this._startTime = 0;
     this._capturing = false;
@@ -102,9 +107,11 @@ const Perf = {
     if (!this._samples) this._samples = new Map();
     let arr = this._samples.get(name);
     if (!arr) { arr = []; this._samples.set(name, arr); }
+    if (arr.length >= 5000) arr.splice(0, arr.length - 4999);
     arr.push(dt);
     if (this._capturing && dt >= this._longTaskThreshold) {
       this.increment('ui.longTask', 1);
+      if (this._longTasks.length >= 1000) this._longTasks.shift();
       this._longTasks.push({
         t: Math.round(performance.now() - this._startTime),
         duration: Math.round(dt * 10) / 10,

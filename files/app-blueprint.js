@@ -447,7 +447,15 @@ _assignModule(App, {
 
   cancelStampPlace() {
     const restore = this._stampPlacing?._restoreSnapshot;
-    if (restore) this._applyBlueprintSnapshot(JSON.parse(restore));
+    if (restore) {
+      this._applyBlueprintSnapshot(JSON.parse(restore));
+      if (Array.isArray(this.state.blueprintHistory) && this.blueprintHistoryIdx > 0
+          && this.state.blueprintHistory[this.blueprintHistoryIdx] === restore) {
+        this.state.blueprintHistory.pop();
+        this.blueprintHistoryIdx = this.state.blueprintHistory.length - 1;
+        this.state.blueprintHistoryIdx = this.blueprintHistoryIdx;
+      }
+    }
     this._stampPlacing = null;
     this._stampPreview = null;
     this.state.drawMode = 'box';
@@ -788,12 +796,12 @@ _assignModule(App, {
         sDef = byId[c.struct].def;
         sStuff = byId[c.struct].stuff;
       }
-      if (sDef) structMap[x + ',' + y] = { def: sDef, stuff: sStuff, rot: (c.rot | 0) || 0 };
+      if (sDef) structMap[x + ',' + y] = { def: sDef, stuff: sStuff, rot: (c.rot | 0) || 0, inst: c.inst || null };
     });
 
     // Merge contiguous same-def cells into one object per footprint, so a 2x2
-    // table painted across 4 cells exports as ONE Table2x2c, not four. Rotation
-    // is inferred from the block's shape vs the def's base size.
+    // table painted across 4 cells exports as ONE Table2x2c, not four. Preserve
+    // explicit facing (including South/West rotations 2 and 3) and respect instance ids.
     const things = [];
     const consumed = {};
     const sizeOf = (def) => (typeof vanillaDefSize === 'function') ? vanillaDefSize(def) : [1, 1];
@@ -806,13 +814,27 @@ _assignModule(App, {
       const [gx, gy] = key.split(',').map(Number);
       const s = structMap[key];
       const [w, h] = sizeOf(s.def);
+      const cellRot = (((s.rot | 0) % 4) + 4) % 4;
       let placedBlock = false;
       if (w > 1 || h > 1) {
-        for (const [bw, bh, rot] of [[w, h, 0], [h, w, 1]]) {
+        const candidates = [];
+        const seenOrient = new Set();
+        const addCand = (bw, bh, rot) => {
+          const sig = `${bw},${bh},${rot}`;
+          if (!seenOrient.has(sig)) { seenOrient.add(sig); candidates.push([bw, bh, rot]); }
+        };
+        if (cellRot % 2 === 1) addCand(h, w, cellRot);
+        else addCand(w, h, cellRot);
+        addCand(w, h, 0);
+        addCand(h, w, 1);
+        for (const [bw, bh, rot] of candidates) {
           let full = true;
           for (let dx = 0; dx < bw && full; dx++) for (let dy = 0; dy < bh && full; dy++) {
             const k = (gx + dx) + ',' + (gy + dy);
-            if (consumed[k] || !structMap[k] || structMap[k].def !== s.def) full = false;
+            const other = structMap[k];
+            if (consumed[k] || !other || other.def !== s.def || other.stuff !== s.stuff) full = false;
+            else if (s.inst != null && other.inst !== s.inst) full = false;
+            else if (s.inst == null && other.inst != null) full = false;
           }
           if (full) {
             for (let dx = 0; dx < bw; dx++) for (let dy = 0; dy < bh; dy++) consumed[(gx + dx) + ',' + (gy + dy)] = true;
@@ -886,13 +908,14 @@ ${allLis}
   parseBlueprintXML(xmlString) {
     if (typeof xmlString !== 'string' || !xmlString) return { blueprints: {}, stats: { placed: 0, terrain: 0, unknown: 0 }, name: '' };
     const limits = this._blueprintLimits();
-    const bpName = ((xmlString.match(/<Name>([\s\S]*?)<\/Name>/) || [])[1] || '').trim();
+    const unesc = (s) => String(s || '').replace(/&(amp|lt|gt|quot|apos);/g, (_, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }[e]));
+    const bpName = unesc(((xmlString.match(/<Name>([\s\S]*?)<\/Name>/) || [])[1] || '').trim());
     // The mod stores both things and terrain in one <BuildableThings> list, each
     // <li> carrying a <ThingDef> OR a <TerrainDef>. Also tolerate a separate
     // <Terrain> block in case other versions emit one.
     const buildBlock = (xmlString.match(/<BuildableThings>([\s\S]*?)<\/BuildableThings>/) || [])[1] || '';
     const terrainBlock = (xmlString.match(/<Terrain>([\s\S]*?)<\/Terrain>/) || [])[1] || '';
-    const tag = (s, t) => { const m = s.match(new RegExp('<' + t + '>([\\s\\S]*?)<\\/' + t + '>')); return m ? m[1].trim() : null; };
+    const tag = (s, t) => { const m = s.match(new RegExp('<' + t + '>([\\s\\S]*?)<\\/' + t + '>')); return m ? unesc(m[1].trim()) : null; };
     const parsePos = (s) => { const m = s && s.match(/\(\s*(-?\d+)\s*,\s*-?\d+\s*,\s*(-?\d+)\s*\)/); return m ? { x: parseInt(m[1]), z: parseInt(m[2]) } : null; };
 
     const items = [];
@@ -1084,23 +1107,33 @@ ${allLis}
   },
 
   _showBlueprintTip(e, x, y) {
-    if (this.state.settings && this.state.settings.tooltips === false) { const t = document.getElementById('bpTileTip'); if (t) t.style.display = 'none'; return; }
-    const cell = (this.state.blueprints || {})[x + ',' + y];
-    const html = this._blueprintTileTipHTML(cell, x, y);
+    if (this.state.settings && this.state.settings.tooltips === false) { this._hideBlueprintTip(); return; }
+    const tileKey = x + ',' + y;
     let tip = document.getElementById('bpTileTip');
-    if (!html) { if (tip) tip.style.display = 'none'; return; }
-    if (!tip) {
-      tip = document.createElement('div');
-      tip.id = 'bpTileTip';
-      tip.className = 'bp-tile-tip';
-      document.body.appendChild(tip);
+    if (this._bpTipKey !== tileKey) {
+      this._bpTipKey = tileKey;
+      const cell = (this.state.blueprints || {})[tileKey];
+      const html = this._blueprintTileTipHTML(cell, x, y);
+      this._bpTipHasContent = !!html;
+      if (!html) { if (tip) tip.style.display = 'none'; return; }
+      if (!tip) {
+        tip = document.createElement('div');
+        tip.id = 'bpTileTip';
+        tip.className = 'bp-tile-tip';
+        document.body.appendChild(tip);
+      }
+      tip.innerHTML = html;
+      tip.style.display = 'block';
+      this._bpTipW = tip.offsetWidth || 160;
+      this._bpTipH = tip.offsetHeight || 24;
+    } else {
+      if (!this._bpTipHasContent || !tip) return;
+      if (tip.style.display !== 'block') tip.style.display = 'block';
     }
-    tip.innerHTML = html;
-    tip.style.display = 'block';
     // Always sit to the right of the cursor; only pull in at the very edge
     // (never flip to the left side).
     const pad = 14;
-    const w = tip.offsetWidth || 160, h = tip.offsetHeight || 24;
+    const w = this._bpTipW || 160, h = this._bpTipH || 24;
     const left = Math.min(e.clientX + pad, window.innerWidth - w - 4);
     let top = e.clientY + pad;
     if (top + h > window.innerHeight - 4) top = Math.max(4, e.clientY - h - pad);
@@ -1109,6 +1142,8 @@ ${allLis}
   },
 
   _hideBlueprintTip() {
+    this._bpTipKey = null;
+    this._bpTipHasContent = false;
     const tip = document.getElementById('bpTileTip');
     if (tip) tip.style.display = 'none';
   },
@@ -1706,11 +1741,12 @@ ${allLis}
 
 
   // DRAG & DRAW LOGIC - now handled inside attachBlueprintEvents canvas listeners
-  onDragMove(e)  { document.body.classList.remove('is-painting'); /* box selection drawn on canvas */ },
-  onDragEnd(e)   { document.body.classList.remove('is-painting'); },
+  onDragMove(e)  { /* handled inside blueprint canvas listeners */ },
+  onDragEnd(e)   { if (!this._bpPaintingActive) document.body.classList.remove('is-painting'); },
 
 
   _writeTile(x, y, isRightClick) {
+    this._bpTipKey = null;
     const key = x + ',' + y;
     if (!this.state.blueprints[key]) this.state.blueprints[key] = { floor: null, struct: null };
     const cell = this.state.blueprints[key];
@@ -1788,7 +1824,7 @@ ${allLis}
   _biomeColor(id) {
     if (!id || id === 'none') return '';
     const custom = (this.state.customBiomes || []).find(b => b.id === id);
-    if (custom) return custom.color;
+    if (custom) return _safeColor(custom.color, '#222222');
     return this._biomeColorMap[id] || '';
   },
 
@@ -1796,7 +1832,7 @@ ${allLis}
   _biomeSwatchColor(id) {
     if (!id || id === 'none') return '';
     const custom = (this.state.customBiomes || []).find(b => b.id === id);
-    if (custom) return custom.color;
+    if (custom) return _safeColor(custom.color, '#222222');
     if (document.body.classList.contains('light-theme')) {
       return this._biomeSwatchMap[id] || this._biomeColorMap[id] || '';
     }
@@ -1808,7 +1844,7 @@ ${allLis}
     if (!id || id === 'none')
       return document.body.classList.contains('light-theme') ? '#f5f6f8' : '#0e0f11';
     const custom = (this.state.customBiomes || []).find(b => b.id === id);
-    if (custom) return custom.color;
+    if (custom) return _safeColor(custom.color, '#222222');
     return { temperate_forest:'#2a3d2a', boreal_forest:'#1e2e22',
              tropical_rainforest:'#1a3020', arid_shrubland:'#352a18',
              desert:'#3d3020', tundra:'#252d30',
@@ -2032,7 +2068,9 @@ ${allLis}
     ctx.fillStyle = color;
     this._drawShape(ctx, shape, px, py, ts, Math.max(1, ts * 0.22));
     if (this.state.settings && this.state.settings.bpFacingArrows !== false) {
-      const b = (this.allBuildings || []).find(x => x.id === structId);
+      const b = (this._buildingsById && this._buildingsCache === this.allBuildings)
+        ? this._buildingsById.get(structId)
+        : (this.allBuildings || []).find(x => x.id === structId);
       const cat = b ? this._buildingCategory(b) : 'Other';
       if (b && b.layer !== 'floor' && cat !== 'Structure' && cat !== 'Floors') {
         let anchor = true;
@@ -2098,6 +2136,22 @@ ${allLis}
 
     ctx.fillStyle = this._biomeBgColor();
     ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // Subtle terrain grain when Show biome patterns is enabled and a biome is active
+    if (this.state.settings && this.state.settings.showBiomePatterns && this.state.biome && this.state.biome !== 'none' && ts >= 6) {
+      ctx.fillStyle = light ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.045)';
+      const dot = Math.max(1, Math.min(2.5, ts * 0.14));
+      for (let gx = 0; gx < gw; gx += 2) {
+        for (let gy = (gx % 4 === 0 ? 0 : 1); gy < gh; gy += 2) {
+          const h = ((gx * 73856093) ^ (gy * 19349663)) & 15;
+          if (h < 5) {
+            const ox = ((h % 3) * 0.25 + 0.2) * ts;
+            const oy = (((h >> 2) % 3) * 0.25 + 0.2) * ts;
+            ctx.fillRect(gx * ts + ox, gy * ts + oy, dot, dot);
+          }
+        }
+      }
+    }
 
     // Grid lines - batched into single path for performance
     ctx.strokeStyle = light ? 'rgba(0,0,0,0.22)' : 'rgba(255,255,255,0.07)';
@@ -2383,11 +2437,13 @@ ${allLis}
     const zoom = this._getCurrentZoom();
     const longestSide = Math.max(1, this.GRID_W, this.GRID_H);
     const minTile = this._isWidgetMode() ? Math.min(14, Math.max(2, 840 / longestSide)) : 2;
-    // Base tile size fits grid into container; zoom multiplier makes canvas larger → scrollable
+    // Base tile size fits grid into container; zoom multiplier makes canvas larger -> scrollable.
+    // Cap backing store to 8192 px per side to prevent GPU OOM on large maps at high zoom.
     const baseTile = Math.max(minTile, Math.min(rect.width / this.GRID_W, rect.height / this.GRID_H));
-    const ts = baseTile * zoom;
-    const w = Math.floor(this.GRID_W * ts);
-    const h = Math.floor(this.GRID_H * ts);
+    const maxTile = 8192 / longestSide;
+    const ts = Math.min(maxTile, baseTile * zoom);
+    const w = Math.max(2, Math.min(8192, Math.floor(this.GRID_W * ts)));
+    const h = Math.max(2, Math.min(8192, Math.floor(this.GRID_H * ts)));
     canvas.width  = w;
     canvas.height = h;
     // Match CSS display size to buffer so 1 canvas pixel = 1 CSS pixel (no coordinate skew)
@@ -2410,6 +2466,9 @@ ${allLis}
   calculateBlueprintCosts() {
     const totals = {};
     const countedInstances = new Set();
+    const byId = (this._buildingsById && this._buildingsCache === this.allBuildings)
+      ? this._buildingsById
+      : new Map((this.allBuildings || []).map(x => [x.id, x]));
     Object.values(this.state.blueprints).forEach(cell => {
       [cell.floor, cell.struct].forEach((bid, layerIndex) => {
         if (typeof bid !== 'string' || !bid || bid.startsWith('mat__')) return; // material tiles have no build cost
@@ -2418,7 +2477,7 @@ ${allLis}
           if (countedInstances.has(instanceKey)) return;
           countedInstances.add(instanceKey);
         }
-        const b = this.allBuildings.find(x => x.id === bid);
+        const b = byId.get(bid);
         if (b && b.costs) {
           Object.entries(b.costs).forEach(([res, amt]) => {
             totals[res] = (totals[res] || 0) + amt;
@@ -2459,8 +2518,14 @@ ${allLis}
     }
     if (this.state.blueprintHistory[this.blueprintHistoryIdx] === snapshot) return;
     this.state.blueprintHistory.push(snapshot);
-    if (this.state.blueprintHistory.length > 200) this.state.blueprintHistory.shift();
+    const MAX_HISTORY_CHARS = 16 * 1024 * 1024;
+    let totalChars = this.state.blueprintHistory.reduce((acc, s) => acc + (typeof s === 'string' ? s.length : 0), 0);
+    while (this.state.blueprintHistory.length > 200 || (this.state.blueprintHistory.length > 2 && totalChars > MAX_HISTORY_CHARS)) {
+      const removed = this.state.blueprintHistory.shift();
+      totalChars -= (typeof removed === 'string' ? removed.length : 0);
+    }
     this.blueprintHistoryIdx = this.state.blueprintHistory.length - 1;
+    this.state.blueprintHistoryIdx = this.blueprintHistoryIdx;
   },
 
   recordBlueprintHistory() {
@@ -2638,8 +2703,6 @@ ${allLis}
   },
 
   _blueprintSidebarHTML() {
-    const costs = this.calculateBlueprintCosts();
-    const roomStats = this.calculateRoomStats();
     const isWidget = this._isWidgetMode();
     const zoom = this._getCurrentZoom();
 
@@ -2986,7 +3049,25 @@ ${allLis}
   },
 
 
+  _bpCleanup() {
+    if (this._canvasRAF) { cancelAnimationFrame(this._canvasRAF); this._canvasRAF = null; }
+    if (this._boxRAF) { cancelAnimationFrame(this._boxRAF); this._boxRAF = null; }
+    if (this._zoomTimer) { clearTimeout(this._zoomTimer); this._zoomTimer = null; }
+    if (this._bpWindowUpHandler) {
+      window.removeEventListener('mouseup', this._bpWindowUpHandler);
+      this._bpWindowUpHandler = null;
+    }
+    this._bpPaintingActive = false;
+    this._boxStart = null;
+    this._boxEnd = null;
+    this._hideBlueprintTip();
+    if (typeof document !== 'undefined' && document.body && document.body.classList) {
+      document.body.classList.remove('is-painting');
+    }
+  },
+
   attachBlueprintEvents() {
+    this._bpCleanup();
     const canvas = document.getElementById('blueprintCanvas');
     if (!canvas) return;
     this._canvasResizeAndDraw();
@@ -3089,6 +3170,7 @@ ${allLis}
 
       // Right button always erases; left button erases when Erase mode is on.
       painting = true; paintRight = (e.button === 2) || (e.button === 0 && this.state.eraseMode);
+      this._bpPaintingActive = true;
       strokeRecorded = false;
       document.body.classList.add('is-painting');
       if (this.state.drawMode === 'box' || this.state.drawMode === 'stamp_select' || this.state.drawMode === 'cut_select') {
@@ -3170,12 +3252,13 @@ ${allLis}
       this._scheduleCanvasRedraw();
     });
 
-    canvas.addEventListener('mouseup', (e) => {
+    const handlePointerUp = () => {
       if (panning) {
         panning = false;
         canvas.style.cursor = 'crosshair';
         return;
       }
+      if (!painting && !this._boxStart) return;
       if (this.state.drawMode === 'stamp_select' && this._boxStart) {
         const x1=Math.min(this._boxStart.x,this._boxEnd.x), x2=Math.max(this._boxStart.x,this._boxEnd.x);
         const y1=Math.min(this._boxStart.y,this._boxEnd.y), y2=Math.max(this._boxStart.y,this._boxEnd.y);
@@ -3207,9 +3290,12 @@ ${allLis}
       }
       if (painting && this.state.drawMode === 'point') this._updateBill();
       painting = false;
+      this._bpPaintingActive = false;
       strokeRecorded = false;
       document.body.classList.remove('is-painting');
-    });
+    };
+    this._bpWindowUpHandler = handlePointerUp;
+    window.addEventListener('mouseup', handlePointerUp);
 
     canvas.addEventListener('contextmenu', e => e.preventDefault());
 
@@ -3233,7 +3319,9 @@ ${allLis}
       const mat = this.allMaterials.find(m => m.id === bid.slice(5));
       color = mat ? mat.color || '#888' : '#888';
     } else {
-      const b = this.allBuildings.find(bb => bb.id === bid);
+      const b = (this._buildingsById && this._buildingsCache === this.allBuildings)
+        ? this._buildingsById.get(bid)
+        : this.allBuildings.find(bb => bb.id === bid);
       color = b ? b.color : null;
     }
     
@@ -3262,6 +3350,7 @@ ${allLis}
 
 
   renderBlueprint() {
+    this._bpCleanup();
     const container = document.getElementById('view-blue');
     if (!container) return;
     if (container.style.display === 'none') return;

@@ -465,7 +465,7 @@ Object.assign(App, {
         if (sk) metaBits.push('<span style="color:var(--accent)">'+_escapeHtml(sk)+'</span>');
         if (incap) metaBits.push('<span style="color:var(--p4-txt)">'+_escapeHtml(incap)+'</span>');
         html += '<div style="padding:2px 12px">'
-          + '<button data-bs-id="'+bs.id+'" style="width:100%;text-align:left;padding:7px 9px;background:'+(isSel?'var(--accent-glow)':'transparent')+';border:1px solid '+(isSel?'var(--accent)':'var(--border)')+';border-radius:var(--radius-sm);cursor:pointer;display:block">'
+          + '<button data-bs-id="'+_escapeHtml(bs.id)+'" style="width:100%;text-align:left;padding:7px 9px;background:'+(isSel?'var(--accent-glow)':'transparent')+';border:1px solid '+(isSel?'var(--accent)':'var(--border)')+';border-radius:var(--radius-sm);cursor:pointer;display:block">'
           + '<div style="font-weight:700;font-size:var(--f-xs);color:'+(isSel?'var(--accent)':'var(--text)')+'">'+_escapeHtml(bs.title)+(bs.modSource?' <span style="opacity:0.55;font-weight:400">('+_escapeHtml(bs.modSource)+')</span>':'')+'</div>'
           + (metaBits.length ? '<div style="font-size:calc(var(--f-xs) * 0.92);margin-top:2px">'+metaBits.join('  ·  ')+'</div>' : '')
           + (story ? '<div style="font-size:calc(var(--f-xs) * 0.92);color:var(--text3);margin-top:3px;line-height:1.35;white-space:normal;user-select:text;-webkit-user-select:text;cursor:text">'+_escapeHtml(story)+'</div>' : '')
@@ -783,9 +783,13 @@ Object.assign(App, {
     this.state.pawns.push(pawn);
     this.state.priorities[pawn.id] = {};
     this.allJobs.forEach(j => this.state.priorities[pawn.id][j.id] = null);
-    if (importedPrios) {
+    if (importedPrios && typeof importedPrios === 'object' && !Array.isArray(importedPrios)) {
       Object.entries(importedPrios).forEach(([jobId, val]) => {
-        if (this.state.priorities[pawn.id].hasOwnProperty(jobId)) this.state.priorities[pawn.id][jobId] = val;
+        if (!this.state.priorities[pawn.id].hasOwnProperty(jobId)) return;
+        const valid = val === null || (typeof PriorityScale !== 'undefined' && PriorityScale.isValid
+          ? PriorityScale.isValid(val)
+          : (Number.isInteger(val) && val >= 1 && val <= 9));
+        if (valid) this.state.priorities[pawn.id][jobId] = val;
       });
     }
     return true;
@@ -805,8 +809,17 @@ Object.assign(App, {
     // 0. Try RimJobs JSON format (shared pawn data)
     try {
       const json = JSON.parse(text.trim());
-      if (json && json._rimjobsPawn && json.pawn) {
+      if (json && json._rimjobsPawn && json.pawn && typeof json.pawn === 'object' && !Array.isArray(json.pawn)) {
         const pawn = json.pawn;
+        // Strip save-file bindings so pasting a shared pawn never collides with
+        // an existing colonist's loadID or replays stale save-edit ops.
+        delete pawn.loadID;
+        delete pawn._saveTraits;
+        delete pawn._saveHediffs;
+        delete pawn._saveRelations;
+        delete pawn._traitOps;
+        delete pawn._hediffOps;
+        delete pawn._relationOps;
         pawn.id = id;
         // Reset avatar index to avoid collision
         const idx = this.state.pawns.length;
@@ -828,7 +841,8 @@ Object.assign(App, {
     // 1. Try XML parsing (RimWorld save format)
     if (text.includes('<name>') || text.includes('<skills>')) {
       const parser = new DOMParser();
-      const xml = parser.parseFromString(`<root>${text}</root>`, 'text/xml');
+      const xmlBody = text.replace(/^\s*<\?xml[\s\S]*?\?>\s*/i, '');
+      const xml = parser.parseFromString(`<root>${xmlBody}</root>`, 'text/xml');
       
       const nick = xml.querySelector('nick')?.textContent;
       const first = xml.querySelector('first')?.textContent;
@@ -845,7 +859,7 @@ Object.assign(App, {
         const def = defText?.toLowerCase();
         const levelNode = node.querySelector('level');
         const passionNode = node.querySelector('passion');
-        const level = parseInt(levelNode?.textContent) || 0;
+        const level = Math.max(0, Math.min(20, parseInt(levelNode?.textContent, 10) || 0));
         const passion = passionNode?.textContent;
         if (this._rawSkillRecordFact && defText) {
           const fact = this._rawSkillRecordFact(
@@ -895,10 +909,11 @@ Object.assign(App, {
     const lines = text.split('\n');
     let foundAny = false;
     lines.forEach(line => {
-      const match = line.match(/([a-zA-Z\s]+)[:\s(]*(\d+)/);
+      if (line.length > 500) return;
+      const match = line.match(/([a-zA-Z][a-zA-Z ]*?)[:\s(]+(\d+)/);
       if (match) {
         const skillName = match[1].trim().toLowerCase();
-        const level = parseInt(match[2]);
+        const level = Math.max(0, Math.min(20, parseInt(match[2], 10) || 0));
         const skillId = this.mapSkillDefToId(skillName);
         if (skillId) {
           skills[skillId] = level;
@@ -1041,7 +1056,7 @@ Object.assign(App, {
     const current = this._passionValue(p, sid);
     const row = (val, glyph, label, sub) => {
       const sel = val === current;
-      return `<button class="passion-pick-row${sel ? ' selected' : ''}" onclick="App._passionPickerChoose('${pid}','${sid}','${_escapeHtml(val)}')">
+      return `<button class="passion-pick-row${sel ? ' selected' : ''}" data-pid="${_escapeHtml(pid)}" data-sid="${_escapeHtml(sid)}" data-val="${_escapeHtml(val)}" onclick="App._passionPickerChoose(this.dataset.pid,this.dataset.sid,this.dataset.val)">
         <span class="passion-pick-glyph">${_escapeHtml(glyph)}</span>
         <span class="passion-pick-label">${_escapeHtml(label)}${sub ? ` <span class="passion-pick-sub">${_escapeHtml(sub)}</span>` : ''}</span>
         ${sel ? '<span class="passion-pick-check">✓</span>' : ''}
@@ -1266,8 +1281,9 @@ Object.assign(App, {
   // the name unless black/white/otherworldly-bright would make it hard to read.
   _geneTintStyle(defName) {
     const rgb = this._geneColor(defName);
-    if (!rgb) return '';
-    const [r, g, b] = rgb;
+    if (!Array.isArray(rgb) || rgb.length < 3) return '';
+    const r = Number(rgb[0]), g = Number(rgb[1]), b = Number(rgb[2]);
+    if (![r, g, b].every(n => Number.isFinite(n) && n >= 0 && n <= 255)) return '';
     const max = Math.max(r, g, b), min = Math.min(r, g, b);
     const sat = max ? (max - min) / max : 0, val = max / 255;
     if (sat < 0.12 && (val > 0.9 || val < 0.18)) return ''; // near-white / near-black grey
@@ -1275,10 +1291,10 @@ Object.assign(App, {
     const relLum = ([rr, gg, bb]) => { const f = c => { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }; return 0.2126 * f(rr) + 0.7152 * f(gg) + 0.0722 * f(bb); };
     const isLight = typeof document !== 'undefined' && document.body && document.body.classList.contains('light-theme');
     const bg = isLight ? [232, 234, 239] : [37, 40, 48];
-    const l1 = relLum(rgb), l2 = relLum(bg);
+    const l1 = relLum([r, g, b]), l2 = relLum(bg);
     const contrast = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
     if (contrast < 2.2) return ''; // too low contrast on this theme -> keep default colour
-    return `color:rgb(${r},${g},${b})`;
+    return `color:rgb(${Math.round(r)},${Math.round(g)},${Math.round(b)})`;
   },
 
   // Resolve a defName to a label, preferring the real scanned label, else the humanizer.
@@ -1498,7 +1514,7 @@ Object.assign(App, {
             <div class="pm-section pm-section--full">
               <div class="pm-section-title" style="cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:8px" onclick="App.toggleTraitsCollapse('${p.id}'); App.renderPawnManager()"><span style="display:inline-flex;align-items:center;gap:8px">Traits (${(p.traits||[]).length}) <button class="btn btn-sm" onclick="event.stopPropagation(); App.openPawnTraitEditor('${p.id}')" title="Add or remove any vanilla or modded trait (no limit) and write it to your save on export" style="padding:1px 8px; font-size:calc(var(--f-xs) * 0.85)">&#9998; Edit (${this._pawnCurrentTraits(p).length})</button></span> <span style="font-size:calc(10px * var(--font-scale))">${traitsCollapsed ? '▼' : '▲'}</span></div>
               <div class="trait-chips" ${traitsCollapsed ? 'style="display:none"' : ''}>
-                ${sortedTraits.map(t => { const isCustom = t.id in (this.state.customTraits || {}); return `<span style="position:relative;display:inline-flex"><button class="trait-chip ${(p.traits||[]).includes(t.id)?'on':''}" onclick="App.toggleTrait('${p.id}', '${t.id}'); App.renderPawnManager()" title="${_escapeHtml(_cleanGrammarText(t.description))}">${_escapeHtml(t.label)}</button>${isCustom ? `<span class="trait-del-badge" onclick="event.stopPropagation(); App.deleteCustomTrait('${t.id}')" title="Delete custom trait globally">&times;</span>` : ''}</span>`; }).join('')}
+                ${sortedTraits.map(t => { const isCustom = t.id in (this.state.customTraits || {}); const tidAttr = _escapeHtml(t.id); const pidAttr = _escapeHtml(p.id); return `<span style="position:relative;display:inline-flex"><button class="trait-chip ${(p.traits||[]).includes(t.id)?'on':''}" data-pid="${pidAttr}" data-tid="${tidAttr}" onclick="App.toggleTrait(this.dataset.pid, this.dataset.tid); App.renderPawnManager()" title="${_escapeHtml(_cleanGrammarText(t.description))}">${_escapeHtml(t.label)}</button>${isCustom ? `<span class="trait-del-badge" data-tid="${tidAttr}" onclick="event.stopPropagation(); App.deleteCustomTrait(this.dataset.tid)" title="Delete custom trait globally">&times;</span>` : ''}</span>`; }).join('')}
               </div>
             </div>
 
@@ -1544,7 +1560,7 @@ Object.assign(App, {
             ${allIncap.length ? `<div class="pm-section pm-section--full">
               <div class="pm-section-title">Incapable (${allIncap.length})</div>
               <div class="incap-chips">
-                ${allIncap.map(icId => { const ic = INCAP_OPTIONS.find(o => o.id === icId); const label = ic ? ic.label : this._defLabelOrHumanize(icId); const isLocked = xenoIncap.includes(icId)||roleIncap.includes(icId)||bsIncapPm.includes(icId); return '<button class="incap-chip on ' + (isLocked?'xeno-locked':'') + '" onclick="App.toggleIncap(\'' + p.id + '\', \'' + icId + '\'); App.renderPawnManager()" title="' + (isLocked?'Locked by Xenotype, Role or Backstory':'Click to remove') + '">' + _escapeHtml(label) + '</button>'; }).join('')}
+                ${allIncap.map(icId => { const ic = INCAP_OPTIONS.find(o => o.id === icId); const label = ic ? ic.label : this._defLabelOrHumanize(icId); const isLocked = xenoIncap.includes(icId)||roleIncap.includes(icId)||bsIncapPm.includes(icId); return '<button class="incap-chip on ' + (isLocked?'xeno-locked':'') + '" data-pid="' + _escapeHtml(p.id) + '" data-ic="' + _escapeHtml(icId) + '" onclick="App.toggleIncap(this.dataset.pid, this.dataset.ic); App.renderPawnManager()" title="' + (isLocked?'Locked by Xenotype, Role or Backstory':'Click to remove') + '">' + _escapeHtml(label) + '</button>'; }).join('')}
               </div>
             </div>` : ''}
             ${(() => { const fh = this._filteredHealth(p); const editable = Array.isArray(p._saveHediffs) && p._saveHediffs.length; return (fh.length || editable || p.downed) ? `<div class="pm-section">
@@ -1925,12 +1941,19 @@ Object.assign(App, {
       pawn: JSON.parse(JSON.stringify(p)),
       priorities: JSON.parse(JSON.stringify(priorities))
     };
-    // Strip internal IDs so the recipient gets a fresh one on import
+    // Strip internal IDs and save-file bindings so the recipient gets a clean pawn
     delete exportData.pawn.id;
+    delete exportData.pawn.loadID;
+    delete exportData.pawn._saveTraits;
+    delete exportData.pawn._saveHediffs;
+    delete exportData.pawn._saveRelations;
+    delete exportData.pawn._traitOps;
+    delete exportData.pawn._hediffOps;
+    delete exportData.pawn._relationOps;
     const json = JSON.stringify(exportData);
     if (window.overlay && window.overlay.clipboardWrite) {
       window.overlay.clipboardWrite(json);
-    } else {
+    } else if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(json).catch(() => {});
     }
     this.toast('Copied.');
@@ -1947,13 +1970,20 @@ Object.assign(App, {
       pawns: pawns.map(p => {
         const pawn = JSON.parse(JSON.stringify(p));
         delete pawn.id; // recipient assigns fresh ids on import
+        delete pawn.loadID;
+        delete pawn._saveTraits;
+        delete pawn._saveHediffs;
+        delete pawn._saveRelations;
+        delete pawn._traitOps;
+        delete pawn._hediffOps;
+        delete pawn._relationOps;
         return { pawn, priorities: JSON.parse(JSON.stringify(this.state.priorities[p.id] || {})) };
       })
     };
     const json = JSON.stringify(out);
     if (window.overlay && window.overlay.clipboardWrite) {
       window.overlay.clipboardWrite(json);
-    } else {
+    } else if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(json).catch(() => {});
     }
     this.toast(`Copied ${pawns.length} pawn${pawns.length === 1 ? '' : 's'}.`);
@@ -1999,7 +2029,7 @@ Object.assign(App, {
       if (overridden) label += ' (overridden)';
       const tint = overridden ? '' : this._geneTintStyle(gId); // colour the name with the gene's own colour when readable
       const style = overridden ? ';opacity:0.5;color:var(--text3)' : (gene ? '' : ';opacity:0.6') + (tint ? ';' + tint : '');
-      return `<span style="padding:3px 8px;background:var(--surface3);border:1px solid var(--border-med);border-radius:4px;font-size:var(--f-xs)${style}" title="${_escapeHtml(desc)}">${_escapeHtml(label)}${mods ? ` <span style="color:var(--accent)">[${mods}]</span>` : ''}</span>`;
+      return `<span style="padding:3px 8px;background:var(--surface3);border:1px solid var(--border-med);border-radius:4px;font-size:var(--f-xs)${style}" title="${_escapeHtml(desc)}">${_escapeHtml(label)}${mods ? ` <span style="color:var(--accent)">[${_escapeHtml(mods)}]</span>` : ''}</span>`;
     }).join('') || '<span style="color:var(--text3);font-size:var(--f-xs)">No genes</span>';
 
     // Build passions list
@@ -2313,8 +2343,9 @@ Object.assign(App, {
     const el = document.getElementById('pawnTraitModal'); if (!el) return;
     const p = this.state.pawns.find(x => x.id === pawnId); if (!p) { this.closePawnTraitEditor(); return; }
     const cur = this._pawnCurrentTraits(p);
+    const pidAttr = _escapeHtml(pawnId);
     const curChips = cur.length ? cur.map(t =>
-      `<span style="display:inline-flex; align-items:center; gap:5px; padding:3px 6px 3px 10px; background:var(--surface3); border:1px solid var(--border-med); border-radius:14px; font-size:var(--f-xs)">${_escapeHtml(this._traitLabel(t.def, t.degree))}<button onclick="App.removePawnTrait('${pawnId}','${t.def}',${t.degree})" title="Remove" style="background:none; border:none; color:var(--p4-txt); cursor:pointer; font-size:14px; line-height:1; padding:0 2px">&times;</button></span>`
+      `<span style="display:inline-flex; align-items:center; gap:5px; padding:3px 6px 3px 10px; background:var(--surface3); border:1px solid var(--border-med); border-radius:14px; font-size:var(--f-xs)">${_escapeHtml(this._traitLabel(t.def, t.degree))}<button data-pid="${pidAttr}" data-def="${_escapeHtml(t.def)}" data-deg="${Number(t.degree) || 0}" onclick="App.removePawnTrait(this.dataset.pid,this.dataset.def,Number(this.dataset.deg))" title="Remove" style="background:none; border:none; color:var(--p4-txt); cursor:pointer; font-size:14px; line-height:1; padding:0 2px">&times;</button></span>`
     ).join('') : '<span style="color:var(--text3); font-size:var(--f-xs)">No traits.</span>';
     el.innerHTML = `<div class="modal" style="max-width:540px; width:94%; max-height:84vh; display:flex; flex-direction:column">
       <div class="modal-header" style="display:flex; align-items:center; justify-content:space-between; gap:8px">
@@ -2550,7 +2581,7 @@ Object.assign(App, {
       .slice(0, 400)
       .map(e => `<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:5px 10px; border-bottom:1px solid var(--border)">
         <span>${_escapeHtml(e.label)} <span style="color:var(--text3); font-size:calc(var(--f-xs) * 0.8)">${_escapeHtml(e.def)}</span> <span style="color:var(--accent); font-size:calc(var(--f-xs) * 0.75)">${catBadge[e.category] || ''}</span>${this._defModNotInSave(e.def) ? ' <span style="color:var(--p4-txt); font-size:calc(var(--f-xs) * 0.75)" title="From a mod not active in this save\'s modlist">⚠ mod not in save</span>' : ''}</span>
-        <button class="btn btn-sm" onclick="App._healthPickPart('${pawnId}','${e.def}','${e.hediffClass}')" style="padding:2px 10px; font-size:var(--f-xs)">Add &#8250;</button>
+        <button class="btn btn-sm" data-pid="${_escapeHtml(pawnId)}" data-def="${_escapeHtml(e.def)}" data-cls="${_escapeHtml(e.hediffClass || '')}" onclick="App._healthPickPart(this.dataset.pid,this.dataset.def,this.dataset.cls)" style="padding:2px 10px; font-size:var(--f-xs)">Add &#8250;</button>
       </div>`).join('') || '<div style="color:var(--text3); padding:14px; text-align:center; font-size:var(--f-sm)">No matches.</div>';
   },
   openPawnHealthEditor(pawnId) {
@@ -2735,17 +2766,18 @@ Object.assign(App, {
     const cur = this._pawnCurrentRelations(p);
     const defs = this._relationCatalog();
     const targets = this._relTargetPawns(pawnId);
+    const pidAttr = _escapeHtml(pawnId);
     const curRows = cur.length ? cur.map(r =>
       `<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 10px; border-bottom:1px solid var(--border)">
         <span>${_escapeHtml(this._relDefLabel(r.def))} <span style="color:var(--text3)">of</span> <strong>${_escapeHtml(this._pawnNameByLoadID(r.otherPawn))}</strong></span>
-        <button class="btn btn-sm btn-danger" onclick="App.removePawnRelation('${pawnId}','${r.def}','${r.otherPawn}')" style="padding:2px 10px; font-size:var(--f-xs)">Remove</button>
+        <button class="btn btn-sm btn-danger" data-pid="${pidAttr}" data-def="${_escapeHtml(r.def)}" data-other="${_escapeHtml(r.otherPawn)}" onclick="App.removePawnRelation(this.dataset.pid,this.dataset.def,this.dataset.other)" style="padding:2px 10px; font-size:var(--f-xs)">Remove</button>
       </div>`).join('') : '<div style="color:var(--text3); font-size:var(--f-xs); padding:8px 10px">No direct relations.</div>';
     const addRow = targets.length ? `
       <div style="display:flex; gap:6px; align-items:center; padding:10px 14px; flex-wrap:wrap">
-        <select id="relDefSel" class="skill-input" style="flex:1; min-width:130px; padding:6px">${defs.map(d => `<option value="${d.def}">${_escapeHtml(d.label)}${this._defModNotInSave(d.def) ? ' (⚠ mod not in save)' : ''}</option>`).join('')}</select>
+        <select id="relDefSel" class="skill-input" style="flex:1; min-width:130px; padding:6px">${defs.map(d => `<option value="${_escapeHtml(d.def)}">${_escapeHtml(d.label)}${this._defModNotInSave(d.def) ? ' (⚠ mod not in save)' : ''}</option>`).join('')}</select>
         <span style="color:var(--text3); font-size:var(--f-xs)">with</span>
-        <select id="relTargetSel" class="skill-input" style="flex:1; min-width:120px; padding:6px">${targets.map(t => `<option value="${t.loadID}">${_escapeHtml(t.name || t.loadID)}</option>`).join('')}</select>
-        <button class="btn btn-sm btn-primary" onclick="App._addRelationFromModal('${pawnId}')" style="padding:5px 12px">+ Add</button>
+        <select id="relTargetSel" class="skill-input" style="flex:1; min-width:120px; padding:6px">${targets.map(t => `<option value="${_escapeHtml(t.loadID)}">${_escapeHtml(t.name || t.loadID)}</option>`).join('')}</select>
+        <button class="btn btn-sm btn-primary" data-pid="${pidAttr}" onclick="App._addRelationFromModal(this.dataset.pid)" style="padding:5px 12px">+ Add</button>
       </div>` : `<div style="color:var(--text3); font-size:var(--f-xs); padding:10px 14px">Import more colonists from this save to link them together.</div>`;
     el.innerHTML = `<div class="modal" style="max-width:520px; width:94%; max-height:84vh; display:flex; flex-direction:column">
       <div class="modal-header" style="display:flex; align-items:center; justify-content:space-between; gap:8px">
@@ -2786,7 +2818,7 @@ Object.assign(App, {
         }
         return `<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 10px; border-bottom:1px solid var(--border)">
           <span>${_escapeHtml(e.label)}${degBadge} <span style="color:var(--text3); font-size:calc(var(--f-xs) * 0.8)">${_escapeHtml(e.def)}</span>${this._defModNotInSave(e.def) ? ' <span style="color:var(--p4-txt); font-size:calc(var(--f-xs) * 0.75)" title="From a mod not active in this save\'s modlist">⚠ mod not in save</span>' : ''}</span>
-          <button class="btn btn-sm" onclick="App.addPawnTrait('${pawnId}','${e.def}',${e.degree})" style="padding:2px 10px; font-size:var(--f-xs)">+ Add</button></div>`;
+          <button class="btn btn-sm" data-pid="${_escapeHtml(pawnId)}" data-def="${_escapeHtml(e.def)}" data-deg="${Number(e.degree) || 0}" onclick="App.addPawnTrait(this.dataset.pid,this.dataset.def,Number(this.dataset.deg))" style="padding:2px 10px; font-size:var(--f-xs)">+ Add</button></div>`;
       }).join('');
     return rows || '<div style="color:var(--text3); padding:16px; text-align:center; font-size:var(--f-sm)">No matching traits.</div>';
   },

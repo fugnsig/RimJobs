@@ -89,14 +89,16 @@ Object.assign(App, {
   _prioCellHTML(pid, jid, prio) {
     const locked = this._prioritiesAreLocked();
     const lockAttrs = locked ? ' aria-disabled="true" title="Priorities are locked - unlock to edit"' : '';
+    const pidAttr = _escapeHtml(pid);
+    const jidAttr = _escapeHtml(jid);
     if (!this.state.settings.manualPriorities) {
       const on = prio !== null && prio !== undefined && prio !== 0;
       const title = locked ? '' : ` title="${on ? 'Enabled - click to disable' : 'Disabled - click to enable'}"`;
-      return `<div class="prio-box prio-check ${on ? 'on' : 'empty'}" tabindex="0" onmousedown="App.handlePriorityClick(event, '${pid}', '${jid}')" onkeydown="App.handlePriorityKey(event, '${pid}', '${jid}')" oncontextmenu="event.preventDefault()"${lockAttrs}${title}>${on ? '✓' : '&nbsp;'}</div>`;
+      return `<div class="prio-box prio-check ${on ? 'on' : 'empty'}" tabindex="0" data-pid="${pidAttr}" data-jid="${jidAttr}" onmousedown="App.handlePriorityClick(event, this.dataset.pid, this.dataset.jid)" onkeydown="App.handlePriorityKey(event, this.dataset.pid, this.dataset.jid)" oncontextmenu="event.preventDefault()"${lockAttrs}${title}>${on ? '✓' : '&nbsp;'}</div>`;
     }
     const hasPriority = Number.isInteger(prio) && prio >= 1;
     const priorityClass = hasPriority ? `priority-scaled p${prio}` : 'empty';
-    return `<div class="prio-box ${priorityClass}"${this._priorityColourStyle(prio)} tabindex="0" onmousedown="App.handlePriorityClick(event, '${pid}', '${jid}')" onwheel="App.handlePriorityWheel(event, '${pid}', '${jid}')" onkeydown="App.handlePriorityKey(event, '${pid}', '${jid}')" oncontextmenu="event.preventDefault()"${lockAttrs}>${hasPriority ? prio : '&nbsp;'}</div>`;
+    return `<div class="prio-box ${priorityClass}"${this._priorityColourStyle(prio)} tabindex="0" data-pid="${pidAttr}" data-jid="${jidAttr}" onmousedown="App.handlePriorityClick(event, this.dataset.pid, this.dataset.jid)" onwheel="App.handlePriorityWheel(event, this.dataset.pid, this.dataset.jid)" onkeydown="App.handlePriorityKey(event, this.dataset.pid, this.dataset.jid)" oncontextmenu="event.preventDefault()"${lockAttrs}>${hasPriority ? prio : '&nbsp;'}</div>`;
   },
 
   _prioritiesAreLocked() {
@@ -490,7 +492,7 @@ Object.assign(App, {
             <div style="font-size:var(--f-xs); color:var(--text3)">${_escapeHtml(g.reason)}</div>
           </div>
           ${g.bestPawn ? `<div style="font-size:var(--f-xs); color:var(--text2); text-align:right; flex-shrink:0">Best: ${_escapeHtml(g.bestPawn.pawnName)}${g.bestPawn.hasSkill ? `<br><span style="color:var(--accent)">Skill ${g.bestPawn.skill}</span>` : ''}</div>
-          <button class="btn btn-sm" onclick="App.applyOptimizerSuggestion('${g.bestPawn.pawnId}','${g.jobId}',1)"${suggestionDisabled} style="flex-shrink:0; font-size:calc(10px * var(--font-scale)); padding:4px 8px">Set P1</button>` : ''}
+          <button class="btn btn-sm" data-pid="${_escapeHtml(g.bestPawn.pawnId)}" data-jid="${_escapeHtml(g.jobId)}" onclick="App.applyOptimizerSuggestion(this.dataset.pid,this.dataset.jid,1)"${suggestionDisabled} style="flex-shrink:0; font-size:calc(10px * var(--font-scale)); padding:4px 8px">Set P1</button>` : ''}
         </div>`;
       });
       html += `</div></div>`;
@@ -522,7 +524,7 @@ Object.assign(App, {
             <div style="font-size:var(--f-sm)"><span style="color:var(--accent); font-weight:700">${_escapeHtml(rec.pawnName)}</span> for <span style="font-weight:700">${_escapeHtml(rec.jobName)}</span></div>
             <div style="font-size:var(--f-xs); color:var(--text3)">${_escapeHtml(rec.reason)}</div>
           </div>
-          <button class="btn btn-sm" onclick="App.applyOptimizerSuggestion('${rec.pawnId}','${rec.jobId}',${rec.suggestedPriority})"${suggestionDisabled} style="flex-shrink:0; font-size:calc(10px * var(--font-scale)); padding:4px 8px">Set P${rec.suggestedPriority}</button>
+          <button class="btn btn-sm" data-pid="${_escapeHtml(rec.pawnId)}" data-jid="${_escapeHtml(rec.jobId)}" data-prio="${Number(rec.suggestedPriority) || 1}" onclick="App.applyOptimizerSuggestion(this.dataset.pid,this.dataset.jid,Number(this.dataset.prio))"${suggestionDisabled} style="flex-shrink:0; font-size:calc(10px * var(--font-scale)); padding:4px 8px">Set P${Number(rec.suggestedPriority) || 1}</button>
         </div>`;
       });
       html += `</div></div>`;

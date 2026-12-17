@@ -167,11 +167,13 @@ _assignModule(App, {
     }
 
     this._relNodes = [...colonyNodes, ...ghostNodes];
+    const activeNodeIds = new Set(this._relNodes.map(n => n.id));
 
-    // Also add manually created relations from state
+    // Also add manually created relations from state (only between currently active nodes)
     if (Array.isArray(this.state.manualRelations)) {
       this.state.manualRelations.forEach(mr => {
         if (!mr || typeof mr !== 'object' || mr.from == null || mr.to == null) return;
+        if (!activeNodeIds.has(mr.from) || !activeNodeIds.has(mr.to)) return;
         const key = [mr.from, mr.to].sort().join('|') + '|' + mr.def;
         if (edgeSet.has(key)) return;
         edgeSet.add(key);
@@ -187,7 +189,7 @@ _assignModule(App, {
           to: mr.to,
           def: mr.def,
           label: label,
-          colour: def ? def.colour : (mr.colour || '#e8c85d'), // custom relations keep their chosen colour
+          colour: def ? def.colour : _safeColor(mr.colour, '#e8c85d'), // custom relations keep their chosen colour
           category: def ? def.category : 'manual',
           opinion: def ? def.opinion : 0,
           startTicks: 0,
@@ -240,15 +242,21 @@ _assignModule(App, {
     const pullX = centerPull * Math.min(1, h / w);
     const pullY = centerPull * Math.min(1, w / h);
 
-    // Repulsion between all node pairs
+    // Repulsion between all node pairs (clamped min distance + deterministic jitter)
     for (let i = 0; i < nodes.length; i++) {
       for (let j = i + 1; j < nodes.length; j++) {
         const a = nodes[i], b = nodes[j];
         let dx = b.x - a.x, dy = b.y - a.y;
-        let dist = Math.sqrt(dx * dx + dy * dy) || 1;
+        let rawDist = Math.sqrt(dx * dx + dy * dy);
+        if (rawDist < 0.01) {
+          dx = ((i + j) % 2 === 0 ? 1 : -1) * 0.5;
+          dy = ((i - j) % 2 === 0 ? 1 : -1) * 0.5;
+          rawDist = Math.sqrt(dx * dx + dy * dy);
+        }
+        const dist = Math.max(rawDist, 24);
         const force = repulsion / (dist * dist);
-        const fx = (dx / dist) * force;
-        const fy = (dy / dist) * force;
+        const fx = (dx / rawDist) * force;
+        const fy = (dy / rawDist) * force;
         if (!a.pinned && !a.dragging) { a.vx -= fx; a.vy -= fy; }
         if (!b.pinned && !b.dragging) { b.vx += fx; b.vy += fy; }
       }
@@ -269,7 +277,8 @@ _assignModule(App, {
       if (!b.pinned && !b.dragging) { b.vx -= fx; b.vy -= fy; }
     }
 
-    // Gentle pull toward centre
+    // Gentle pull toward centre (with velocity cap to prevent NaN/Infinity blowups)
+    const maxV = 40;
     let totalEnergy = 0;
     for (const n of nodes) {
       if (n.pinned || n.dragging) continue;
@@ -277,13 +286,16 @@ _assignModule(App, {
       n.vy += (cy - n.y) * pullY;
       n.vx *= damping;
       n.vy *= damping;
+      const speed = Math.sqrt(n.vx * n.vx + n.vy * n.vy);
+      if (!Number.isFinite(speed)) { n.vx = 0; n.vy = 0; }
+      else if (speed > maxV) { const s = maxV / speed; n.vx *= s; n.vy *= s; }
       n.x += n.vx;
       n.y += n.vy;
       totalEnergy += n.vx * n.vx + n.vy * n.vy;
     }
 
-    // Stop simulation when settled
-    if (totalEnergy < 0.1) {
+    // Stop simulation when settled (or if non-finite)
+    if (!Number.isFinite(totalEnergy) || totalEnergy < 0.1) {
       this._relSimRunning = false;
       return;
     }
@@ -895,16 +907,30 @@ _assignModule(App, {
   },
 
   // Estimate opinion offset between two pawns based on relations and traits
-  _estimateOpinion(fromPawn, toPawn) {
-    let opinion = 0;
+  _relRefToIdMap() {
+    const refToId = {};
+    (this.state.pawns || []).forEach(p => { if (p && p.loadID) refToId[p.loadID] = p.id; });
+    return refToId;
+  },
 
-    // Relation-based opinion
+  _estimateOpinion(fromPawn, toPawn, refToIdMap) {
+    let opinion = 0;
+    const refToId = refToIdMap || this._relRefToIdMap();
+
+    // Relation-based opinion (save relations + manual relations)
     if (fromPawn.relations) {
-      const refToId = {};
-      this.state.pawns.forEach(p => { if (p.loadID) refToId[p.loadID] = p.id; });
       fromPawn.relations.forEach(r => {
         if (refToId[r.otherPawnRef] === toPawn.id) {
           const def = RELATION_DEFS.find(d => d.def === r.def);
+          if (def) opinion += def.opinion;
+        }
+      });
+    }
+    if (Array.isArray(this.state.manualRelations)) {
+      this.state.manualRelations.forEach(mr => {
+        if (!mr) return;
+        if ((mr.from === fromPawn.id && mr.to === toPawn.id) || (mr.to === fromPawn.id && mr.from === toPawn.id)) {
+          const def = RELATION_DEFS.find(d => d.def === mr.def);
           if (def) opinion += def.opinion;
         }
       });
@@ -932,13 +958,13 @@ _assignModule(App, {
     return Math.max(-100, Math.min(100, opinion));
   },
 
-  // Estimate romance compatibility (simplified SecondaryLovinChanceFactor)
-  _estimateRomanceChance(pawnA, pawnB) {
+  // Estimate symmetric romance compatibility (simplified SecondaryLovinChanceFactor)
+  _estimateRomanceChance(pawnA, pawnB, refToIdMap) {
     if (!this._relRomanceEligible(pawnA) || !this._relRomanceEligible(pawnB)
       || pawnA === pawnB || (pawnA.id != null && pawnA.id === pawnB.id)) return 0;
     // Gather orientation signals from genes (vanilla Biotech) and traits (fallback)
-    const genesA = (pawnA.geneDefIds || []).map(g => g.toLowerCase());
-    const genesB = (pawnB.geneDefIds || []).map(g => g.toLowerCase());
+    const genesA = (pawnA.geneDefIds || []).filter(g => typeof g === 'string').map(g => g.toLowerCase());
+    const genesB = (pawnB.geneDefIds || []).filter(g => typeof g === 'string').map(g => g.toLowerCase());
     const socialTraitsA = this._relSocialTraits(pawnA);
     const socialTraitsB = this._relSocialTraits(pawnB);
     const traitsA = socialTraitsA.map(t => t.def);
@@ -970,22 +996,34 @@ _assignModule(App, {
       else if (diff > 10) factor *= 0.6;
     }
 
-    // Beauty factor
-    const beautyB = socialTraitsB.some(t => t.def === 'beauty' && t.degree > 0);
-    const uglyB = socialTraitsB.some(t => t.def === 'beauty' && t.degree < 0);
-    if (beautyB) factor *= 2.3;
-    if (uglyB) factor *= 0.3;
+    // Symmetric beauty factor (geometric mean of both pawns' attraction modifiers)
+    const beautyMod = (traits) => {
+      if (traits.some(t => t.def === 'beauty' && t.degree > 0)) return 2.3;
+      if (traits.some(t => t.def === 'beauty' && t.degree < 0)) return 0.3;
+      return 1.0;
+    };
+    factor *= Math.sqrt(beautyMod(socialTraitsA) * beautyMod(socialTraitsB));
 
-    // Existing family relations kill romance
-    if (pawnA.relations) {
-      const refToId = {};
-      this.state.pawns.forEach(p => { if (p.loadID) refToId[p.loadID] = p.id; });
-      for (const r of pawnA.relations) {
-        if (refToId[r.otherPawnRef] === pawnB.id) {
-          const def = RELATION_DEFS.find(d => d.def === r.def);
-          if (def && def.romanceFactor > 0 && def.romanceFactor < 0.1) return 0; // family
-        }
+    // Existing family / partner relations in either direction + manualRelations
+    const refToId = refToIdMap || this._relRefToIdMap();
+    const pairRelDefs = [];
+    for (const r of (pawnA.relations || [])) {
+      if (refToId[r.otherPawnRef] === pawnB.id) pairRelDefs.push(r.def);
+    }
+    for (const r of (pawnB.relations || [])) {
+      if (refToId[r.otherPawnRef] === pawnA.id) pairRelDefs.push(r.def);
+    }
+    for (const mr of (this.state.manualRelations || [])) {
+      if (!mr) continue;
+      if ((mr.from === pawnA.id && mr.to === pawnB.id) || (mr.from === pawnB.id && mr.to === pawnA.id)) {
+        pairRelDefs.push(mr.def);
       }
+    }
+    for (const relDefName of pairRelDefs) {
+      const def = RELATION_DEFS.find(d => d.def === relDefName);
+      if (!def || def.romanceFactor == null) continue;
+      if (def.romanceFactor <= 0.1) return 0; // close family, half-sibling, existing/ex partner
+      factor *= def.romanceFactor; // e.g. Cousin (0.5), SecondCousin (0.7), Kin (0.5)
     }
 
     return Math.min(1, factor);
@@ -1087,13 +1125,14 @@ _assignModule(App, {
   // Colony-wide opinion overview: estimate every colonist's opinion of every other and
   // surface the strongest regard and the strongest rivalries (directed, A thinks of B).
   _relBuildColonyOpinions(pawns) {
-    const list = (pawns || []).filter(p => p && p.id != null);
+    const list = (pawns || []).filter(p => p && p.id != null && !p.dead);
     if (list.length < 2) return '<div style="font-size:var(--f-xs); color:var(--text3); text-align:center; padding:8px">Need at least two colonists.</div>';
+    const refToId = this._relRefToIdMap();
     const nameOf = (p) => _pawnDisplayName(p, 'Unknown');
     const pairs = [];
     for (const a of list) for (const b of list) {
       if (a.id === b.id) continue;
-      pairs.push({ a, b, op: this._estimateOpinion(a, b) });
+      pairs.push({ a, b, op: this._estimateOpinion(a, b, refToId) });
     }
     const positive = pairs.filter(p => p.op > 0).sort((x, y) => y.op - x.op).slice(0, 8);
     const negative = pairs.filter(p => p.op < 0).sort((x, y) => x.op - y.op).slice(0, 8);
@@ -1141,8 +1180,9 @@ _assignModule(App, {
         const other = this.state.pawns.find(p => p.id === otherId);
         if (!other) return;
         const otherName = _pawnDisplayName(other, 'Unknown');
-        html += `<div style="display:flex; align-items:center; gap:6px; padding:5px 8px; background:var(--surface2); border-radius:5px; margin-bottom:3px; border-left:3px solid ${e.colour}; font-size:var(--f-xs)">
-          <span style="color:${e.colour}; font-weight:600">${_escapeHtml(e.label)}</span>
+        const edgeCol = _safeColor(e.colour, '#e8c85d');
+        html += `<div style="display:flex; align-items:center; gap:6px; padding:5px 8px; background:var(--surface2); border-radius:5px; margin-bottom:3px; border-left:3px solid ${edgeCol}; font-size:var(--f-xs)">
+          <span style="color:${edgeCol}; font-weight:600">${_escapeHtml(e.label)}</span>
           <span style="color:var(--text3)">of</span>
           <span style="font-weight:700; color:var(--text)">${_escapeHtml(otherName)}</span>
         </div>`;
@@ -1195,10 +1235,11 @@ _assignModule(App, {
           if (other.resolved === false) { otherName = 'Unknown'; status = 'not in save'; }
           else status = other.dead ? 'deceased' : 'off-map';
         }
-        html += `<div style="display:flex; align-items:center; gap:6px; padding:5px 8px; background:var(--surface2); border-radius:5px; margin-bottom:3px; border-left:3px solid ${e.colour}; font-size:var(--f-xs)">
+        const edgeCol = _safeColor(e.colour, '#e8c85d');
+        html += `<div style="display:flex; align-items:center; gap:6px; padding:5px 8px; background:var(--surface2); border-radius:5px; margin-bottom:3px; border-left:3px solid ${edgeCol}; font-size:var(--f-xs)">
           <span style="font-weight:700; color:${isGhost ? 'var(--text2)' : 'var(--text)'}">${_escapeHtml(otherName)}</span>
           ${status ? `<span style="color:var(--text3); font-size:calc(var(--f-xs) * 0.9)">(${status})</span>` : ''}
-          <span style="color:${e.colour}; font-weight:600">${_escapeHtml(this._relRelationLabel(e, pawn.id, other))}</span>
+          <span style="color:${edgeCol}; font-weight:600">${_escapeHtml(this._relRelationLabel(e, pawn.id, other))}</span>
           ${e.opinion !== 0 ? `<span style="color:${e.opinion > 0 ? 'var(--ok-txt)' : 'var(--p4-txt)'}; margin-left:auto">${e.opinion > 0 ? '+' : ''}${e.opinion}</span>` : ''}
         </div>`;
       });
@@ -1227,10 +1268,11 @@ _assignModule(App, {
 
   _relBuildRomanceSection(pawns) {
     pawns = pawns.filter(pawn => this._relRomanceEligible(pawn));
+    const refToId = this._relRefToIdMap();
     const romancePairs = [];
     for (let i = 0; i < pawns.length; i++) {
       for (let j = i + 1; j < pawns.length; j++) {
-        const chance = this._estimateRomanceChance(pawns[i], pawns[j]);
+        const chance = this._estimateRomanceChance(pawns[i], pawns[j], refToId);
         if (chance > 0.1) {
           romancePairs.push({ a: pawns[i], b: pawns[j], chance });
         }
@@ -1263,12 +1305,13 @@ _assignModule(App, {
   },
 
   _relBuildFightSection(pawns) {
+    const living = (pawns || []).filter(p => p && p.id != null && !p.dead);
     const fightPairs = [];
-    for (let i = 0; i < pawns.length; i++) {
-      for (let j = i + 1; j < pawns.length; j++) {
-        const risk = Math.max(this._estimateFightRisk(pawns[i], pawns[j]), this._estimateFightRisk(pawns[j], pawns[i]));
+    for (let i = 0; i < living.length; i++) {
+      for (let j = i + 1; j < living.length; j++) {
+        const risk = Math.max(this._estimateFightRisk(living[i], living[j]), this._estimateFightRisk(living[j], living[i]));
         if (risk > 0.05) {
-          fightPairs.push({ a: pawns[i], b: pawns[j], risk });
+          fightPairs.push({ a: living[i], b: living[j], risk });
         }
       }
     }
@@ -1426,8 +1469,8 @@ _assignModule(App, {
     const body = document.getElementById('relationModalBody');
     if (!modal || !body) return;
 
-    const pawnOpts = pawns.map(p => `<option value="${p.id}">${_escapeHtml(_pawnDisplayName(p))}</option>`).join('');
-    const relOpts = RELATION_DEFS.map(d => `<option value="${d.def}">${_escapeHtml(d.label)}</option>`).join('');
+    const pawnOpts = pawns.map(p => `<option value="${_escapeHtml(p.id)}">${_escapeHtml(_pawnDisplayName(p))}</option>`).join('');
+    const relOpts = RELATION_DEFS.map(d => `<option value="${_escapeHtml(d.def)}">${_escapeHtml(d.label)}</option>`).join('');
 
     body.innerHTML = `
       <div style="display:flex; flex-direction:column; gap:14px">
@@ -1733,6 +1776,14 @@ _assignModule(App, {
   // Cleanup when switching away from tab
   _relCleanup() {
     this._relStopSim();
+    if (this._relDrawReq) {
+      cancelAnimationFrame(this._relDrawReq);
+      this._relDrawReq = null;
+    }
+    if (this._relPanMomentum) {
+      cancelAnimationFrame(this._relPanMomentum);
+      this._relPanMomentum = null;
+    }
     if (this._relResizeHandler) {
       window.removeEventListener('resize', this._relResizeHandler);
       this._relResizeHandler = null;

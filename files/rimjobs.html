@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none';">
   <title>RimJobs</title>
   
   <link rel="icon" type="image/png" href="rimjobs_logo.png">
@@ -302,7 +303,7 @@
     </div>
     <div class="section-title" style="display:flex;justify-content:space-between;align-items:center">Colony Pawns<button class="btn btn-sm btn-primary manage-pawns-btn" onclick="App.openPawnManager()" title="Open full pawn manager" style="font-size:var(--f-xs);padding:3px 10px;gap:4px;letter-spacing:0">Manage</button></div>
     <div style="display:flex; gap:var(--gap-sm); margin-bottom:var(--gap-sm)">
-      <input type="text" id="pawnSearch" class="skill-input" placeholder=" Search..." oninput="App.renderSidebar(); App.renderTable()" style="flex:1; text-align:left; padding-left:10px">
+      <input type="text" id="pawnSearch" class="skill-input" placeholder=" Search..." oninput="App._onPawnSearchInput()" style="flex:1; text-align:left; padding-left:10px">
       <button id="collapseAllBtn" class="btn btn-sm" onclick="App.toggleCollapseAll()" style="font-size:var(--f-xs);padding:2px 8px;white-space:nowrap">Collapse All</button>
       <select id="pawnSort" class="skill-input" onchange="App.setPawnSort(this.value)" style="width:auto; min-width:80px; font-size:var(--f-sm); padding:2px 8px; font-family:inherit; letter-spacing:0.01em"></select>
     </div>

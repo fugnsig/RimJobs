@@ -664,11 +664,16 @@ function _aptitudeEntries(definition) {
   return [];
 }
 
-function _buildRuntimeAptitudeOperations(pawn, unresolvedSources) {
+function _buildRuntimeAptitudeOperations(pawn, unresolvedSources, options) {
   const operations = [];
   const unresolved = unresolvedSources || [];
   if (!pawn) return operations;
   const dlcFacts = pawn.dlcActiveFacts || {};
+  const sourceOps = options && options.effectivenessSourceCatalogues
+    && options.effectivenessSourceCatalogues.sourceOperations || {};
+  const scannedGenes = sourceOps.genes || null;
+  const scannedTraits = sourceOps.traits || null;
+  const scannedHediffs = sourceOps.hediffs || null;
   const customGenes = typeof App !== 'undefined' && App.state
     ? App.state.customGenes || {} : {};
   const genes = typeof GENES !== 'undefined' ? GENES : [];
@@ -722,7 +727,8 @@ function _buildRuntimeAptitudeOperations(pawn, unresolvedSources) {
   for (let index = 0; index < geneFacts.length; index++) {
     const fact = geneFacts[index];
     if (!fact || !fact.geneDefId) continue;
-    const definition = _definitionByExactId(genes, fact.geneDefId)
+    const definition = (scannedGenes && _definitionByExactId(scannedGenes, fact.geneDefId))
+      || _definitionByExactId(genes, fact.geneDefId)
       || _definitionByExactId(customGenes, fact.geneDefId);
     const applicability = _typedStateApplicability(dlcFacts.Biotech, fact.active);
     if (definition && definition.definitionKind !== 'GeneDef') {
@@ -744,7 +750,8 @@ function _buildRuntimeAptitudeOperations(pawn, unresolvedSources) {
   for (let index = 0; index < traitFacts.length; index++) {
     const fact = traitFacts[index];
     if (!fact || !fact.traitDefId) continue;
-    const definition = _definitionByExactId(traits, fact.traitDefId, fact.appTraitId)
+    const definition = (scannedTraits && _definitionByExactId(scannedTraits, fact.traitDefId, fact.appTraitId))
+      || _definitionByExactId(traits, fact.traitDefId, fact.appTraitId)
       || _definitionByExactId(customTraits, fact.traitDefId, fact.appTraitId);
     const degree = definition && Array.isArray(definition.traitDegrees)
       ? definition.traitDegrees.find(item => item && item.degree === fact.degree) : null;
@@ -2250,7 +2257,7 @@ const CapabilityEvidence = {
       confidence: 'verified',
     });
     const allNormalised = _normaliseEffects(normalised.concat(pawnPermissionEffects), allUnresolved);
-    const exactAptitudeOperations = _buildRuntimeAptitudeOperations(pawn, allUnresolved);
+    const exactAptitudeOperations = _buildRuntimeAptitudeOperations(pawn, allUnresolved, options);
     const skillBundle = _buildSkillOperations(
       allNormalised, allUnresolved, exactAptitudeOperations);
     const statBundle = _buildExactLearningStatOperations(

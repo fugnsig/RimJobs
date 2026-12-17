@@ -50,6 +50,10 @@ contextBridge.exposeInMainWorld('overlay', {
   onNativeKey: (callback) => ipcRenderer.on('native-key', (_, data) => callback(data)),
   onNativeHotkey: (callback) => ipcRenderer.on('native-hotkey', (_, data) => callback(data)),
   onNativeInputStop: (callback) => ipcRenderer.on('native-input-stop', () => callback()),
+  onClipboardCopied: (callback) => {
+    ipcRenderer.removeAllListeners('clipboard-copied');
+    ipcRenderer.on('clipboard-copied', (_, text) => callback(text));
+  },
   getVersion: () => ipcRenderer.invoke('get-app-version'),
   getGraphicsStatus: () => ipcRenderer.invoke('get-graphics-status'),
   recordCrashProbe: (eventName, details) => ipcRenderer.invoke('record-crash-probe', eventName, details),
@@ -64,7 +68,7 @@ contextBridge.exposeInMainWorld('overlay', {
   clipboardRead: () => ipcRenderer.sendSync('clipboard-read-sync'),
   openSaveFile: () => ipcRenderer.invoke('open-save-file'),
   readSaveFile: (filePath) => ipcRenderer.invoke('read-save-file', filePath),
-  readSaveFileChunk: (filePath, offset, bytes) => ipcRenderer.invoke('read-save-file-chunk', filePath, offset, bytes),
+  readSaveFileChunk: (filePath, offset, bytes, expectedMeta) => ipcRenderer.invoke('read-save-file-chunk', filePath, offset, bytes, expectedMeta),
   exportEditedSave: (defaultName, text, sourcePath) => ipcRenderer.invoke('export-edited-save', defaultName, text, sourcePath),
   scanXenotypeDefs: (dirPath) => ipcRenderer.invoke('scan-xenotype-defs', dirPath),
   scanTraitGeneDefs: (dirPath, options) => ipcRenderer.invoke('scan-trait-gene-defs', dirPath, options),
@@ -74,10 +78,14 @@ contextBridge.exposeInMainWorld('overlay', {
     ipcRenderer.on('trait-gene-scan-progress', (_, data) => callback(data));
   },
   scanDefLabels: (installPath) => ipcRenderer.invoke('scan-def-labels', installPath),
-  onDefLabelProgress: (callback) => ipcRenderer.on('def-label-progress', (_, data) => callback(data)),
+  onDefLabelProgress: (callback) => {
+    ipcRenderer.removeAllListeners('def-label-progress');
+    ipcRenderer.on('def-label-progress', (_, data) => callback(data));
+  },
   pickDirectory: (defaultPath) => ipcRenderer.invoke('pick-directory', defaultPath),
   loadAppState: (source) => ipcRenderer.sendSync('load-app-state-sync', source),
   saveAppState: (json) => ipcRenderer.invoke('save-app-state', json),
+  clearAppState: () => ipcRenderer.invoke('clear-app-state'),
   saveToFile: (filePath, json) => ipcRenderer.invoke('save-to-file', filePath, json),
   loadFromFile: (filePath) => ipcRenderer.invoke('load-from-file', filePath),
   pickSaveLocation: (defaultPath) => ipcRenderer.invoke('pick-save-location', defaultPath),

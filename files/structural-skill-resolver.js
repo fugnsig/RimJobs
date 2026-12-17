@@ -35,6 +35,11 @@ const StructuralSkillResolver = (() => {
     const disablingTags = new Set(policy && policy.disablingWorkTags || []);
     const matches = (pawnEvidence.effects || []).filter(effect => effect
       && effect.type === 'disableWorkTag'
+      && effect.scope !== 'current'
+      && effect.scope !== 'currentOnly'
+      && effect.persistence !== 'temporary'
+      && !effect.when
+      && effect.confidence !== 'unknown'
       && (effect.target === 'AllWork' || disablingTags.has(effect.target)));
     if (matches.length) {
       return {

@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Syntax check scripts
+        shell: pwsh
+        run: |
+          $files = @('main.js', 'preload.js', 'preload-logo.js', 'keyboard-hook.js', 'logo-motion.js') + (Get-ChildItem files/*.js | ForEach-Object { $_.FullName })
+          foreach ($f in $files) {
+            node --check $f
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Run automated test suite
+        run: node test/run-tests.js
+
+      - name: Verify release assets
+        run: node scripts/verify-release-assets.js

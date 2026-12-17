@@ -1086,7 +1086,25 @@ const CapacityResolver = {
           }],
         };
       }
-      if (this.isEvidenceRelevant(capacityDef.workerClass, item, context)) {
+      const unjoinedPart = item.joinState === 'indexOutOfRange'
+        || item.joinState === 'bodyConflict'
+        || item.joinState === 'indexUnreliable'
+        || item.joinState === 'bodyUnknown';
+      if (unjoinedPart && this._workerConsumedTags(capacityDef.workerClass).length > 0) {
+        return {
+          reason: reason,
+          evidence: [{
+            kind: 'unresolvedObservationJoin',
+            hediffDef: hediffDef || null,
+            sourceObservationIndex: item.sourceObservationIndex,
+            joinState: item.joinState,
+            bodyDef: context.bodyDef && context.bodyDef.defName,
+            rawPartIndex: item.rawPartIndex,
+            affects: 'partEfficiency',
+          }],
+        };
+      }
+      if (!unjoinedPart && this.isEvidenceRelevant(capacityDef.workerClass, item, context)) {
         return {
           reason: reason,
           evidence: [{

@@ -50,7 +50,9 @@ const RequirementRegistry = (() => {
     if (resolution.completeness !== 'complete') {
       return { active: true, complete: false, reason: 'activePackageSetUnknown' };
     }
-    const ids = new Set((resolution.ids || []).map(id => String(id).toLowerCase()));
+    const ids = resolution._idSet instanceof Set
+      ? resolution._idSet
+      : new Set((resolution.ids || []).map(id => String(id).toLowerCase()));
     return { active: ids.has(String(modId).toLowerCase()), complete: true, reason: null };
   }
 
@@ -143,8 +145,13 @@ const RequirementRegistry = (() => {
     for (const giver of Object.values(workGivers)) {
       const active = activeState(giver, activePackages);
       if (!active.active) continue;
+      if (giver.workTypeDefName !== workTypeDefName) {
+        if (completeness(giver.workTypeCompleteness) !== 'complete' && !active.complete) {
+          catalogueReasons.push(active.reason);
+        }
+        continue;
+      }
       if (!active.complete) catalogueReasons.push(active.reason);
-      if (giver.workTypeDefName !== workTypeDefName) continue;
       if (completeness(giver.workTypeCompleteness) !== 'complete') {
         catalogueReasons.push(...(giver.workTypeCompletenessReasons || ['workTypeMembershipIncomplete']));
       }

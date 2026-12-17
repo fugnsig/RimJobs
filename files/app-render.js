@@ -14,7 +14,7 @@ Object.assign(App, {
       this._c7PawnContextMap(this.state.pawns, this._c7EvidenceOptionsByPawn));
     if (!opts || !opts.skipSidebar) safe(() => this.renderSidebar(c7Map()), 'sidebar');
     safe(() => this.renderSummary(c7Map()), 'summary');
-    if (!opts || !opts.skipTable) safe(() => this.renderTable(c7Map()), 'table');
+    if (!opts || !opts.skipTable) safe(() => this.renderTable(c7Map(), { skipSummary: true }), 'table');
     if (!opts || !opts.skipActiveView) {
       if (this.state.activeTab === 'dash') safe(() => this.renderDashboard(c7Map()), 'dashboard');
       if (this.state.activeTab === 'blue') safe(() => this.renderBlueprint(), 'blueprint');
@@ -36,11 +36,11 @@ Object.assign(App, {
   _buildRenderCache() {
     // Xenotype options
     this._rcXenoOpts = Object.entries(this.allXenotypes).map(([id, x]) =>
-      '<option value="' + id + '">' + _escapeHtml(x.label) + '</option>'
+      '<option value="' + _escapeHtml(id) + '">' + _escapeHtml(x.label) + '</option>'
     ).join('');
     // Role options
     this._rcRoleOpts = this.allRoles.map(r =>
-      '<option value="' + r.id + '">Role: ' + _escapeHtml(r.label)
+      '<option value="' + _escapeHtml(r.id) + '">Role: ' + _escapeHtml(r.label)
         + (r.modSource ? ' - ' + _escapeHtml(r.modSource) : '') + '</option>'
     ).join('');
     // Sorted traits (alphabetical -pawn-specific on/off ordering applied at render time)
@@ -59,12 +59,20 @@ Object.assign(App, {
     const provider = this.state.effectivenessProvider || {};
     const providerKey = String(provider.providerFingerprint || '') + ':'
       + JSON.stringify(provider.runtimeFingerprint || null);
-    const h = p.health ? p.health.length : 0;
+    const h = Array.isArray(p.health)
+      ? p.health.map(x => `${x?.def || ''}:${x?.part || ''}:${x?.severity ?? ''}`).join(',')
+      : '';
+    const wpn = p.equippedWeapon ? `${p.equippedWeapon.def || ''}:${p.equippedWeapon.quality || ''}` : '';
+    const worn = Array.isArray(p.wornApparel)
+      ? p.wornApparel.map(a => `${a?.def || ''}:${a?.quality || ''}`).join(',')
+      : '';
+    const pDefs = p.passionDefs ? JSON.stringify(p.passionDefs) : '';
     return [
       p.name, p.nickname||'', p.firstName||'', p.lastName||'',
       p.bioAge, p.chronoAge, p.xenotype, p.role||'', p.gender||'',
       p.childhood||'', p.adulthood||'', p.collapsed?1:0, p.traitsCollapsed?1:0,
       p.moodPreset||'', p.bio||'', p.avatarBg||'', p.avatarColor||'',
+      p.factionName||'', p.ideoName||'', p.royalTitle||'', wpn, worn, pDefs,
       t.join(','), s, h, (p.incapable||[]).join(','), p.downed ? 1 : 0,
       this._rcTraitCount, providerKey
     ].join('|');
@@ -72,12 +80,16 @@ Object.assign(App, {
 
   _xenoOptsWithSelection(selectedId) {
     if (!selectedId) return this._rcXenoOpts;
-    return this._rcXenoOpts.replace('value="' + selectedId + '"', 'value="' + selectedId + '" selected');
+    const esc = _escapeHtml(selectedId);
+    const needle = 'value="' + esc + '"';
+    return this._rcXenoOpts.replace(needle, () => needle + ' selected');
   },
 
   _roleOptsWithSelection(selectedId) {
     if (!selectedId) return this._rcRoleOpts;
-    return this._rcRoleOpts.replace('value="' + selectedId + '"', 'value="' + selectedId + '" selected');
+    const esc = _escapeHtml(selectedId);
+    const needle = 'value="' + esc + '"';
+    return this._rcRoleOpts.replace(needle, () => needle + ' selected');
   },
 
   // Build HTML for a single pawn sidebar card (extracted for differential rendering)
@@ -107,24 +119,27 @@ Object.assign(App, {
     const wsColor = wsMod > 1.05 ? 'var(--accent)' : wsMod < 0.95 ? 'var(--p4-txt)' : 'var(--text3)';
     const wsTitle = 'Work Speed Modifier' + (wsProjection.notice
       ? ' · ' + wsProjection.notice : '');
-    const ageDisplay = p.bioAge != null ? `${p.bioAge}y` : '';
-    const chronoDisplay = p.chronoAge != null && p.chronoAge !== p.bioAge ? ` (${p.chronoAge})` : '';
+    const bioAgeNum = p.bioAge != null && Number.isFinite(Number(p.bioAge)) ? Number(p.bioAge) : null;
+    const chronoAgeNum = p.chronoAge != null && Number.isFinite(Number(p.chronoAge)) ? Number(p.chronoAge) : null;
+    const ageDisplay = bioAgeNum != null ? `${bioAgeNum}y` : '';
+    const chronoDisplay = chronoAgeNum != null && chronoAgeNum !== bioAgeNum ? ` (${chronoAgeNum})` : '';
     const uvLevel = (xeno.uvSensitivity || 0);
     const uvBadge = uvLevel === 2 ? 'UV+' : uvLevel === 1 ? 'UV' : '';
+    const pidAttr = _escapeHtml(p.id);
 
     if (compact) {
-      return `<div class="pawn-card compact" data-pawn-id="${p.id}" style="--xeno-color:${xenoColor}"
-        draggable="true" ondragstart="App.handlePawnDragStart(event, '${p.id}')"
+      return `<div class="pawn-card compact" data-pawn-id="${pidAttr}" style="--xeno-color:${xenoColor}"
+        draggable="true" ondragstart="App.handlePawnDragStart(event, this.dataset.pawnId)"
         ondragover="App.handlePawnDragOver(event)" ondragleave="App.handlePawnDragLeave(event)"
-        ondrop="App.handlePawnDrop(event, '${p.id}')" ondragend="App.handlePawnDragEnd(event)">
+        ondrop="App.handlePawnDrop(event, this.dataset.pawnId)" ondragend="App.handlePawnDragEnd(event)">
         <div class="pawn-xeno-strip"></div>
         <div class="pawn-card-inner" style="padding:var(--gap-sm) var(--gap-md)">
           <div class="pawn-header" style="margin-bottom:0">
             <div class="avatar" style="width:calc(var(--f-base) * 1.6); height:calc(var(--f-base) * 1.6); font-size:var(--f-xs); background:${avatarBg};color:${avatarColor}">${avatarIcon}</div>
-            <input class="pawn-name" draggable="false" value="${pawnName}" oninput="App.renameNickname('${p.id}', this.value)" style="font-size:var(--f-sm)">
-            ${ageDisplay ? `<span style="font-size:var(--f-xs); color:var(--text3); font-weight:600; margin-right:2px" title="Bio age${chronoDisplay ? ' (Chrono: '+p.chronoAge+')' : ''}">${ageDisplay}</span>` : ''}${uvBadge ? `<span style="font-size:var(--f-xs); color:var(--accent); margin-right:2px" title="${uvLevel===2?'Intense':'Mild'} UV Sensitivity">${uvBadge}</span>` : ''}<div class="ws-pill" style="font-size:var(--f-xs); color:${wsColor}; font-weight:700; margin-right:4px" title="${_escapeHtml(wsTitle)}">${wsDisplay}</div>
-            <button class="pawn-del" onclick="App.duplicatePawn('${p.id}')" title="Clone Pawn" style="width:calc(var(--f-base) * 1.4); height:calc(var(--f-base) * 1.4); font-size:var(--f-xs); margin-right:4px; color:var(--accent)">Copy</button>
-            <button class="pawn-del" onclick="App.removePawn('${p.id}')" style="width:calc(var(--f-base) * 1.4); height:calc(var(--f-base) * 1.4); font-size:var(--f-xs)">&times;</button>
+            <input class="pawn-name" draggable="false" value="${pawnName}" data-pawn-id="${pidAttr}" oninput="App.renameNickname(this.dataset.pawnId, this.value)" style="font-size:var(--f-sm)">
+            ${ageDisplay ? `<span style="font-size:var(--f-xs); color:var(--text3); font-weight:600; margin-right:2px" title="Bio age${chronoDisplay ? ' (Chrono: '+chronoAgeNum+')' : ''}">${ageDisplay}</span>` : ''}${uvBadge ? `<span style="font-size:var(--f-xs); color:var(--accent); margin-right:2px" title="${uvLevel===2?'Intense':'Mild'} UV Sensitivity">${uvBadge}</span>` : ''}<div class="ws-pill" style="font-size:var(--f-xs); color:${wsColor}; font-weight:700; margin-right:4px" title="${_escapeHtml(wsTitle)}">${wsDisplay}</div>
+            <button class="pawn-del" data-pawn-id="${pidAttr}" onclick="App.duplicatePawn(this.dataset.pawnId)" title="Clone Pawn" style="width:calc(var(--f-base) * 1.4); height:calc(var(--f-base) * 1.4); font-size:var(--f-xs); margin-right:4px; color:var(--accent)">Copy</button>
+            <button class="pawn-del" data-pawn-id="${pidAttr}" onclick="App.removePawn(this.dataset.pawnId)" style="width:calc(var(--f-base) * 1.4); height:calc(var(--f-base) * 1.4); font-size:var(--f-xs)">&times;</button>
           </div>
         </div>
         <div class="pawn-card-resize" onmousedown="App.initPawnCardResize(event)" title="Drag to resize all cards"></div>
@@ -137,15 +152,18 @@ Object.assign(App, {
     // Stable order (no selected-first re-sort) so toggling a chip doesn't make it jump.
     const traitsSorted = this._rcTraitsSorted;
     const PREVIEW = 6;
-    const traitBtn = (t, hidden) => { const isCust = t.id in (App.state.customTraits||{}); const desc = (typeof _cleanGrammarText === 'function') ? _cleanGrammarText(t.description) : t.description; return `<span style="position:relative;display:inline-flex${hidden?';display:none':''}"><button class="trait-chip ${pSet.has(t.id)?'on':''}" onclick="App.toggleTrait('${p.id}', '${t.id}'); App.renderSidebar()" title="${_escapeHtml(desc)}">${_escapeHtml(t.label)}</button>${isCust ? `<span class="trait-del-badge" onclick="event.stopPropagation(); App.deleteCustomTrait('${t.id}')" title="Delete custom trait globally">&times;</span>` : ''}</span>`; };
+    const traitBtn = (t) => { const isCust = t.id in (App.state.customTraits||{}); const desc = (typeof _cleanGrammarText === 'function') ? _cleanGrammarText(t.description) : t.description; const tidAttr = _escapeHtml(t.id); return `<span style="position:relative;display:inline-flex"><button class="trait-chip ${pSet.has(t.id)?'on':''}" data-pawn-id="${pidAttr}" data-trait-id="${tidAttr}" onclick="App.toggleTrait(this.dataset.pawnId, this.dataset.traitId); App.renderSidebar()" title="${_escapeHtml(desc)}">${_escapeHtml(t.label)}</button>${isCust ? `<span class="trait-del-badge" data-trait-id="${tidAttr}" onclick="event.stopPropagation(); App.deleteCustomTrait(this.dataset.traitId)" title="Delete custom trait globally">&times;</span>` : ''}</span>`; };
     let traitsHtml;
     if (traitsCollapsed) {
+      // Only render the visible preview traits plus active traits instead of hundreds of hidden DOM nodes.
+      const visibleTraits = traitsSorted.filter((t, i) => i < PREVIEW || pSet.has(t.id));
+      const hiddenCount = Math.max(0, traitsSorted.length - visibleTraits.length);
       traitsHtml = '<div class="trait-chips" style="opacity:0.75">'
-        + traitsSorted.map((t, i) => traitBtn(t, i >= PREVIEW)).join('')
-        + (traitsSorted.length > PREVIEW ? `<span class="trait-more-label" style="font-size:var(--f-xs);color:var(--text3);align-self:center;padding:2px 4px">+${traitsSorted.length - PREVIEW} more...</span>` : '')
+        + visibleTraits.map(t => traitBtn(t)).join('')
+        + (hiddenCount > 0 ? `<span class="trait-more-label" style="font-size:var(--f-xs);color:var(--text3);align-self:center;padding:2px 4px">+${hiddenCount} more...</span>` : '')
         + '</div>';
     } else {
-      traitsHtml = '<div class="trait-chips">' + traitsSorted.map(t => traitBtn(t, false)).join('') + '</div>';
+      traitsHtml = '<div class="trait-chips">' + traitsSorted.map(t => traitBtn(t)).join('') + '</div>';
     }
 
     // Build skills HTML
@@ -160,11 +178,11 @@ Object.assign(App, {
       const skillTitle = s.name + ': Base ' + base
         + (mod ? ' + ' + mod + ' Modifiers' : '') + ' = ' + eff + ' Total'
         + (display.notice ? ' · ' + display.notice : '');
-      return `<div class="skill-row" data-skill-id="${s.id}" title="${_escapeHtml(skillTitle)}"><span class="skill-name">${s.name}</span><div class="skill-stepper"><button class="step-btn" onclick="App.setSkill('${p.id}','${s.id}',${Math.max(0,base-1)})">&#8722;</button><span class="step-val ${eff>12?'skill-high':eff>7?'skill-mid':''}">${base}</span><button class="step-btn" onclick="App.setSkill('${p.id}','${s.id}',${Math.min(20,base+1)})">+</button>${spark}</div><div class="skill-bar"><div class="skill-fill ${lvlClass}" style="width:${(eff/20)*100}%"></div></div><button class="passion-btn ${pcls}" title="${_escapeHtml(pmeta.label)}" onclick="App.togglePassion('${p.id}','${s.id}', 1)" oncontextmenu="event.preventDefault(); App.togglePassion('${p.id}','${s.id}', -1)">${_escapeHtml(pmeta.glyph)}</button></div>`;
+      return `<div class="skill-row" data-skill-id="${s.id}" title="${_escapeHtml(skillTitle)}"><span class="skill-name">${s.name}</span><div class="skill-stepper"><button class="step-btn" data-pawn-id="${pidAttr}" onclick="App.setSkill(this.dataset.pawnId,'${s.id}',${Math.max(0,base-1)})">&#8722;</button><span class="step-val ${eff>12?'skill-high':eff>7?'skill-mid':''}">${base}</span><button class="step-btn" data-pawn-id="${pidAttr}" onclick="App.setSkill(this.dataset.pawnId,'${s.id}',${Math.min(20,base+1)})">+</button>${spark}</div><div class="skill-bar"><div class="skill-fill ${lvlClass}" style="width:${(eff/20)*100}%"></div></div><button class="passion-btn ${pcls}" data-pawn-id="${pidAttr}" title="${_escapeHtml(pmeta.label)}" onclick="App.togglePassion(this.dataset.pawnId,'${s.id}', 1)" oncontextmenu="event.preventDefault(); App.togglePassion(this.dataset.pawnId,'${s.id}', -1)">${_escapeHtml(pmeta.glyph)}</button></div>`;
     }).join('');
 
     // Build incapable HTML
-    const incapHtml = allIncap.length ? `<div class="incap-section"><div class="incap-title">Incapable (${allIncap.length})</div><div class="incap-chips">${allIncap.map(icId => { const ic = INCAP_OPTIONS.find(o => o.id === icId); const label = ic ? ic.label : this._defLabelOrHumanize(icId); const isLocked = xenoIncap.includes(icId)||roleIncap.includes(icId)||bsIncapSb.includes(icId); return '<button class="incap-chip on '+(isLocked?'xeno-locked':'')+'" onclick="App.toggleIncap(\''+p.id+'\', \''+icId+'\')" title="'+(isLocked?'Locked by Xenotype, Role or Backstory':'Click to remove')+'">'+_escapeHtml(label)+'</button>'; }).join('')}</div></div>` : '';
+    const incapHtml = allIncap.length ? `<div class="incap-section"><div class="incap-title">Incapable (${allIncap.length})</div><div class="incap-chips">${allIncap.map(icId => { const ic = INCAP_OPTIONS.find(o => o.id === icId); const label = ic ? ic.label : this._defLabelOrHumanize(icId); const isLocked = xenoIncap.includes(icId)||roleIncap.includes(icId)||bsIncapSb.includes(icId); return '<button class="incap-chip on '+(isLocked?'xeno-locked':'')+'" data-pawn-id="'+pidAttr+'" data-incap-id="'+_escapeHtml(icId)+'" onclick="App.toggleIncap(this.dataset.pawnId, this.dataset.incapId)" title="'+(isLocked?'Locked by Xenotype, Role or Backstory':'Click to remove')+'">'+_escapeHtml(label)+'</button>'; }).join('')}</div></div>` : '';
 
     // Build health HTML
     const fh = this._filteredHealth(p);
@@ -175,64 +193,64 @@ Object.assign(App, {
     const cbsTitle = p.childhood ? _escapeHtml(_capFirst(this._resolveBackstory(p.childhood)?.title || p.childhood)) : 'None';
     const absTitle = p.adulthood ? _escapeHtml(_capFirst(this._resolveBackstory(p.adulthood)?.title || p.adulthood)) : 'None';
 
-    return `<div class="pawn-card" data-pawn-id="${p.id}" style="--xeno-color:${xenoColor}"
-      draggable="true" ondragstart="App.handlePawnDragStart(event, '${p.id}')"
+    return `<div class="pawn-card" data-pawn-id="${pidAttr}" style="--xeno-color:${xenoColor}"
+      draggable="true" ondragstart="App.handlePawnDragStart(event, this.dataset.pawnId)"
       ondragover="App.handlePawnDragOver(event)" ondragleave="App.handlePawnDragLeave(event)"
-      ondrop="App.handlePawnDrop(event, '${p.id}')" ondragend="App.handlePawnDragEnd(event)">
+      ondrop="App.handlePawnDrop(event, this.dataset.pawnId)" ondragend="App.handlePawnDragEnd(event)">
       <div class="pawn-xeno-strip"></div>
       <div class="pawn-card-inner">
         <div class="pawn-header">
           <div class="avatar" style="background:${avatarBg};color:${avatarColor}">${avatarIcon}</div>
-          <input class="pawn-name" draggable="false" value="${pawnName}" oninput="App.renameNickname('${p.id}', this.value)">
-          ${ageDisplay ? `<span style="font-size:var(--f-xs); color:var(--text3); font-weight:600; margin-right:4px" title="Bio age${chronoDisplay ? ' (Chrono: '+p.chronoAge+')' : ''}">${ageDisplay}</span>` : ''}${uvBadge ? `<span style="font-size:var(--f-xs); color:var(--accent); margin-right:4px" title="${uvLevel===2?'Intense':'Mild'} UV Sensitivity">${uvBadge}</span>` : ''}
+          <input class="pawn-name" draggable="false" value="${pawnName}" data-pawn-id="${pidAttr}" oninput="App.renameNickname(this.dataset.pawnId, this.value)">
+          ${ageDisplay ? `<span style="font-size:var(--f-xs); color:var(--text3); font-weight:600; margin-right:4px" title="Bio age${chronoDisplay ? ' (Chrono: '+chronoAgeNum+')' : ''}">${ageDisplay}</span>` : ''}${uvBadge ? `<span style="font-size:var(--f-xs); color:var(--accent); margin-right:4px" title="${uvLevel===2?'Intense':'Mild'} UV Sensitivity">${uvBadge}</span>` : ''}
           <div class="ws-pill" style="font-size:var(--f-xs); padding:2px 6px; background:var(--surface3); border:1px solid ${wsColor}; border-radius:12px; color:${wsColor}; margin-right:8px; font-weight:700" title="${_escapeHtml(wsTitle)}">${wsDisplay}</div>
-          <button class="icon-btn collapse-btn" onclick="App.toggleCollapse('${p.id}')">${collapsed?'▼':'▲'}</button>
-          <button class="pawn-del" onclick="App.removePawn('${p.id}')" title="Delete Pawn">&times;</button>
+          <button class="icon-btn collapse-btn" data-pawn-id="${pidAttr}" onclick="App.toggleCollapse(this.dataset.pawnId)">${collapsed?'▼':'▲'}</button>
+          <button class="pawn-del" data-pawn-id="${pidAttr}" onclick="App.removePawn(this.dataset.pawnId)" title="Delete Pawn">&times;</button>
         </div>
         <div class="pawn-body ${collapsed?'collapsed':''}">
           <div class="trait-section" style="border-top:none; padding-top:0; margin-bottom:8px">
             ${fullNameStr ? `<div style="font-size:var(--f-xs); color:var(--text3); margin-bottom:6px; opacity:0.7" title="Full name">${fullNameStr}</div>` : ''}
             <div style="display:flex; gap:4px; margin-bottom:8px">
-              <div style="flex:1"><div class="trait-title">Nickname</div><input class="pawn-name" value="${_escapeHtml(_capitalisePawnName(p.nickname))}" oninput="App.setPawnField('${p.id}','nickname',this.value)" placeholder="None" style="font-size:var(--f-xs);width:100%"></div>
-              <div style="flex:1"><div class="trait-title">First Name</div><input class="pawn-name" value="${_escapeHtml(_capitalisePawnName(p.firstName))}" oninput="App.setPawnField('${p.id}','firstName',this.value)" placeholder="None" style="font-size:var(--f-xs);width:100%"></div>
-              <div style="flex:1"><div class="trait-title">Last Name</div><input class="pawn-name" value="${_escapeHtml(_capitalisePawnName(p.lastName))}" oninput="App.setPawnField('${p.id}','lastName',this.value)" placeholder="None" style="font-size:var(--f-xs);width:100%"></div>
+              <div style="flex:1"><div class="trait-title">Nickname</div><input class="pawn-name" value="${_escapeHtml(_capitalisePawnName(p.nickname))}" data-pawn-id="${pidAttr}" oninput="App.setPawnField(this.dataset.pawnId,'nickname',this.value)" placeholder="None" style="font-size:var(--f-xs);width:100%"></div>
+              <div style="flex:1"><div class="trait-title">First Name</div><input class="pawn-name" value="${_escapeHtml(_capitalisePawnName(p.firstName))}" data-pawn-id="${pidAttr}" oninput="App.setPawnField(this.dataset.pawnId,'firstName',this.value)" placeholder="None" style="font-size:var(--f-xs);width:100%"></div>
+              <div style="flex:1"><div class="trait-title">Last Name</div><input class="pawn-name" value="${_escapeHtml(_capitalisePawnName(p.lastName))}" data-pawn-id="${pidAttr}" oninput="App.setPawnField(this.dataset.pawnId,'lastName',this.value)" placeholder="None" style="font-size:var(--f-xs);width:100%"></div>
             </div>
             <div style="display:flex; gap:4px; margin-bottom:8px">
-              <div style="flex:1"><div class="trait-title">Bio Age</div><input class="skill-input" type="number" min="0" max="9999" value="${p.bioAge != null ? p.bioAge : ''}" oninput="App.setPawnField('${p.id}','bioAge',this.value?parseInt(this.value):null)" placeholder="-" style="font-size:var(--f-xs);width:100%;text-align:center"></div>
-              <div style="flex:1"><div class="trait-title">Chrono Age</div><input class="skill-input" type="number" min="0" max="99999" value="${p.chronoAge != null ? p.chronoAge : ''}" oninput="App.setPawnField('${p.id}','chronoAge',this.value?parseInt(this.value):null)" placeholder="-" style="font-size:var(--f-xs);width:100%;text-align:center"></div>
+              <div style="flex:1"><div class="trait-title">Bio Age</div><input class="skill-input" type="number" min="0" max="9999" value="${bioAgeNum != null ? bioAgeNum : ''}" data-pawn-id="${pidAttr}" oninput="App.setPawnField(this.dataset.pawnId,'bioAge',this.value?parseInt(this.value):null)" placeholder="-" style="font-size:var(--f-xs);width:100%;text-align:center"></div>
+              <div style="flex:1"><div class="trait-title">Chrono Age</div><input class="skill-input" type="number" min="0" max="99999" value="${chronoAgeNum != null ? chronoAgeNum : ''}" data-pawn-id="${pidAttr}" oninput="App.setPawnField(this.dataset.pawnId,'chronoAge',this.value?parseInt(this.value):null)" placeholder="-" style="font-size:var(--f-xs);width:100%;text-align:center"></div>
             </div>
             <div style="margin-bottom:8px">
               <div class="trait-title" style="cursor:pointer;display:flex;align-items:center;justify-content:space-between" onclick="const el=this.nextElementSibling; el.style.display=el.style.display==='none'?'block':'none'; if(el.style.display==='block') el.querySelector('textarea').focus()">Bio ${p.bio ? '<span style="font-size:var(--f-xs);color:var(--accent);font-weight:400">(' + p.bio.length + ')</span>' : '<span style="font-size:var(--f-xs);color:var(--text3);font-weight:400">+</span>'}</div>
-              <div style="display:${p.bio?'block':'none'}"><textarea placeholder="Notes about this pawn..." oninput="App.setPawnField('${p.id}','bio',this.value); App.triggerAutoSave()" style="width:100%;min-height:48px;max-height:100px;resize:vertical;font-size:var(--f-xs);padding:4px 6px;background:var(--surface3);color:var(--text);border:1px solid var(--border-med);border-radius:var(--radius-sm);font-family:inherit;line-height:1.3;margin-top:2px">${_escapeHtml(p.bio || '')}</textarea></div>
+              <div style="display:${p.bio?'block':'none'}"><textarea placeholder="Notes about this pawn..." data-pawn-id="${pidAttr}" oninput="App.setPawnField(this.dataset.pawnId,'bio',this.value); App.triggerAutoSave()" style="width:100%;min-height:48px;max-height:100px;resize:vertical;font-size:var(--f-xs);padding:4px 6px;background:var(--surface3);color:var(--text);border:1px solid var(--border-med);border-radius:var(--radius-sm);font-family:inherit;line-height:1.3;margin-top:2px">${_escapeHtml(p.bio || '')}</textarea></div>
             </div>
             <div class="trait-title">Avatar Colour</div>
             <div style="display:flex; gap:8px; align-items:center; margin-bottom:8px">
-              <input type="color" value="${avatarBg}" onchange="App.setAvatar('${p.id}', 'avatarBg', this.value)" title="Background Colour" style="width:30px; height:24px; border:none; padding:0; background:transparent; cursor:pointer">
-              <input type="color" value="${avatarColor}" onchange="App.setAvatar('${p.id}', 'avatarColor', this.value)" title="Icon/Text Colour" style="width:30px; height:24px; border:none; padding:0; background:transparent; cursor:pointer">
+              <input type="color" value="${avatarBg}" data-pawn-id="${pidAttr}" onchange="App.setAvatar(this.dataset.pawnId, 'avatarBg', this.value)" title="Background Colour" style="width:30px; height:24px; border:none; padding:0; background:transparent; cursor:pointer">
+              <input type="color" value="${avatarColor}" data-pawn-id="${pidAttr}" onchange="App.setAvatar(this.dataset.pawnId, 'avatarColor', this.value)" title="Icon/Text Colour" style="width:30px; height:24px; border:none; padding:0; background:transparent; cursor:pointer">
             </div>
           </div>
           ${[this._importNotice('biotech', { compact: true }), this._importNotice('royalty', { compact: true })].join('')}
-          <select class="xeno-select" onchange="App.setXenotype('${p.id}', this.value)">${this._xenoOptsWithSelection(p.xenotype)}</select>
+          <select class="xeno-select" data-pawn-id="${pidAttr}" onchange="App.setXenotype(this.dataset.pawnId, this.value)">${this._xenoOptsWithSelection(p.xenotype)}</select>
           <div style="display:flex; gap:4px; margin-top:4px">
-            <select class="xeno-select" style="flex:1" onchange="App.setRole('${p.id}', this.value)">${this._roleOptsWithSelection(p.role)}</select>
-            <select class="xeno-select" style="width:auto; min-width:70px" onchange="App.setGender('${p.id}', this.value)">
+            <select class="xeno-select" style="flex:1" data-pawn-id="${pidAttr}" onchange="App.setRole(this.dataset.pawnId, this.value)">${this._roleOptsWithSelection(p.role)}</select>
+            <select class="xeno-select" style="width:auto; min-width:70px" data-pawn-id="${pidAttr}" onchange="App.setGender(this.dataset.pawnId, this.value)">
               <option value="" ${!p.gender?'selected':''}>--</option>
               <option value="Male" ${p.gender==='Male'?'selected':''}>Male</option>
               <option value="Female" ${p.gender==='Female'?'selected':''}>Female</option>
             </select>
-            <button class="btn btn-sm" onclick="App.showXenoDetails('${p.id}')" style="font-size:calc(var(--f-xs)*0.85);padding:2px 8px;white-space:nowrap" title="View xenotype details">View Xeno</button>
+            <button class="btn btn-sm" data-pawn-id="${pidAttr}" onclick="App.showXenoDetails(this.dataset.pawnId)" style="font-size:calc(var(--f-xs)*0.85);padding:2px 8px;white-space:nowrap" title="View xenotype details">View Xeno</button>
           </div>
           <div style="margin-top:6px"><div class="trait-title">Backstory</div>
             <div style="display:flex;gap:4px">
-              <button class="xeno-select" style="flex:1;text-align:left;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" onclick="App.openBackstoryPicker('${p.id}','childhood')" title="${cbsTitle}">C: ${cbsTitle}</button>
-              <button class="xeno-select" style="flex:1;text-align:left;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" onclick="App.openBackstoryPicker('${p.id}','adulthood')" title="${absTitle}">A: ${absTitle}</button>
+              <button class="xeno-select" style="flex:1;text-align:left;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" data-pawn-id="${pidAttr}" onclick="App.openBackstoryPicker(this.dataset.pawnId,'childhood')" title="${cbsTitle}">C: ${cbsTitle}</button>
+              <button class="xeno-select" style="flex:1;text-align:left;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" data-pawn-id="${pidAttr}" onclick="App.openBackstoryPicker(this.dataset.pawnId,'adulthood')" title="${absTitle}">A: ${absTitle}</button>
             </div>
           </div>
           <div style="display:flex;gap:4px;margin-top:6px">
-            <div style="flex:1"><div class="trait-title">Faction</div><input class="pawn-name" value="${_escapeHtml(p.factionName||'')}" oninput="App.setPawnField('${p.id}','factionName',this.value)" placeholder="None" style="font-size:var(--f-xs);width:100%"></div>
-            <div style="flex:1"><div class="trait-title">Ideology</div><input class="pawn-name" value="${_escapeHtml(p.ideoName||'')}" oninput="App.setPawnField('${p.id}','ideoName',this.value)" placeholder="None" style="font-size:var(--f-xs);width:100%"></div>
+            <div style="flex:1"><div class="trait-title">Faction</div><input class="pawn-name" value="${_escapeHtml(p.factionName||'')}" data-pawn-id="${pidAttr}" oninput="App.setPawnField(this.dataset.pawnId,'factionName',this.value)" placeholder="None" style="font-size:var(--f-xs);width:100%"></div>
+            <div style="flex:1"><div class="trait-title">Ideology</div><input class="pawn-name" value="${_escapeHtml(p.ideoName||'')}" data-pawn-id="${pidAttr}" oninput="App.setPawnField(this.dataset.pawnId,'ideoName',this.value)" placeholder="None" style="font-size:var(--f-xs);width:100%"></div>
           </div>
-          <div style="margin-top:6px"><div class="trait-title">Royal Title</div><input class="pawn-name" value="${_escapeHtml(p.royalTitle||'')}" oninput="App.setPawnField('${p.id}','royalTitle',this.value)" placeholder="None" style="font-size:var(--f-xs);width:100%" title="Royal title(s) and granting faction, from a save import"></div>
+          <div style="margin-top:6px"><div class="trait-title">Royal Title</div><input class="pawn-name" value="${_escapeHtml(p.royalTitle||'')}" data-pawn-id="${pidAttr}" oninput="App.setPawnField(this.dataset.pawnId,'royalTitle',this.value)" placeholder="None" style="font-size:var(--f-xs);width:100%" title="Royal title(s) and granting faction, from a save import"></div>
           ${(() => {
             const w = p.equippedWeapon;
             const worn = p.wornApparel || [];
@@ -246,7 +264,7 @@ Object.assign(App, {
               </div></div>`;
           })()}
           <div class="trait-section trait-toggle-section">
-            <div class="trait-title" style="display:flex;align-items:center;justify-content:space-between;cursor:pointer" onclick="App.toggleTraitsCollapse('${p.id}')">Traits (${pTraits.length})<button class="icon-btn collapse-btn">${traitsCollapsed?'▼':'▲'}</button></div>
+            <div class="trait-title" style="display:flex;align-items:center;justify-content:space-between;cursor:pointer" data-pawn-id="${pidAttr}" onclick="App.toggleTraitsCollapse(this.dataset.pawnId)">Traits (${pTraits.length})<button class="icon-btn collapse-btn">${traitsCollapsed?'▼':'▲'}</button></div>
             ${traitsHtml}
           </div>
           <div class="skill-grid" style="margin-top:8px">${skillsHtml}</div>
@@ -374,7 +392,7 @@ Object.assign(App, {
 
   _isPortrait() { return window.innerHeight > window.innerWidth; },
 
-  renderTable(c7ContextMap) {
+  renderTable(c7ContextMap, opts) {
     Perf.start('render.priorities');
     if (typeof this._syncPriorityLockControls === 'function') this._syncPriorityLockControls();
     const priorityMax = typeof this._manualPriorityMax === 'function' ? this._manualPriorityMax() : 4;
@@ -391,7 +409,7 @@ Object.assign(App, {
     if (typeof this._syncStrategicFocusControls === 'function') this._syncStrategicFocusControls();
     const contextMap = this._useOrBuildContextMap(c7ContextMap);
     if (this._isPortrait()) { this._renderTableVertical(wrap, contextMap); } else { this._renderTableHorizontal(wrap, contextMap); }
-    this.renderSummary(contextMap);
+    if (!opts || !opts.skipSummary) this.renderSummary(contextMap);
     Perf.end('render.priorities');
   },
 
@@ -476,9 +494,13 @@ Object.assign(App, {
   _c4SnapshotCache: null,
   _c4SnapshotRevision: 0,
   _c4CacheRevisionSeen: -1,
+  _c5SnapshotCache: null,
+  _c5SnapshotProviderRef: undefined,
 
   _c4InvalidateSnapshot() {
     this._c4SnapshotRevision++;
+    this._c5SnapshotCache = null;
+    this._c5SnapshotProviderRef = undefined;
     Perf.increment('c4.snapshot.invalidations');
   },
 
@@ -503,8 +525,14 @@ Object.assign(App, {
   },
 
   _c5EffectivenessSnapshot() {
-    return C5DefinitionSnapshotFactory.createSnapshot(
-      this.state.effectivenessProvider || null);
+    const provider = this.state.effectivenessProvider || null;
+    if (this._c5SnapshotCache && this._c5SnapshotProviderRef === provider) {
+      return this._c5SnapshotCache;
+    }
+    const snapshot = C5DefinitionSnapshotFactory.createSnapshot(provider);
+    this._c5SnapshotCache = snapshot;
+    this._c5SnapshotProviderRef = provider;
+    return snapshot;
   },
 
   _c7CoordinatorOptions(definitionSnapshot, evidenceOptions, effectivenessSnapshot) {
@@ -527,6 +555,8 @@ Object.assign(App, {
         bodyPartDefs: this.state.scannedBodyPartDefs || {},
         capacityDefs: this.state.scannedCapacityDefs || {},
         raceBodyMap: this.state.scannedRaceBodyMap || {},
+        hediffCatalog: Array.isArray(this.state.hediffCatalog) ? this.state.hediffCatalog : [],
+        prostheticEfficiency: this.state.prostheticEfficiency || {},
       },
     };
   },
@@ -729,21 +759,23 @@ Object.assign(App, {
     });
 
     const s = this.state.settings; const tableCls = s.verticalTitles ? 'h-table vertical-titles' : 'h-table';
-    wrap.innerHTML = `<div class="h-table-scroll"><table class="${tableCls}"><colgroup><col class="col-pawn-name">${filteredJobs.map(() => `<col class="col-job">`).join('')}</colgroup><thead><tr class="cat-header-row"><th class="th-pawn-name" rowspan="2">Members ${tooltip}</th>${catSpans.map(cs => `<th class="th-cat" colspan="${cs.count}"><input class="cat-label-input" value="${_escapeHtml(cs.label)}" oninput="App.updateCatLabel('${cs.cat}', this.value)"></th>`).join('')}</tr><tr class="job-header-row">${filteredJobs.map(j => `<th class="th-job" draggable="true" ondragstart="App._jobColDragStart(event,'${j.id}')" ondragover="App._jobColDragOver(event)" ondrop="App._jobColDrop(event,'${j.id}')" title="${this._jobHeaderTitle(j)}"><div class="th-job-name" title="${this._jobHeaderTitle(j)}">${_escapeHtml(j.name)}</div></th>`).join('')}</tr></thead><tbody>${filteredPawns.map(p => { try {
+    wrap.innerHTML = `<div class="h-table-scroll"><table class="${tableCls}"><colgroup><col class="col-pawn-name">${filteredJobs.map(() => `<col class="col-job">`).join('')}</colgroup><thead><tr class="cat-header-row"><th class="th-pawn-name" rowspan="2">Members ${tooltip}</th>${catSpans.map(cs => `<th class="th-cat" colspan="${cs.count}"><input class="cat-label-input" value="${_escapeHtml(cs.label)}" data-cat-id="${_escapeHtml(cs.cat)}" oninput="App.updateCatLabel(this.dataset.catId, this.value)"></th>`).join('')}</tr><tr class="job-header-row">${filteredJobs.map(j => `<th class="th-job" draggable="true" data-job-id="${_escapeHtml(j.id)}" ondragstart="App._jobColDragStart(event,this.dataset.jobId)" ondragover="App._jobColDragOver(event)" ondrop="App._jobColDrop(event,this.dataset.jobId)" title="${this._jobHeaderTitle(j)}"><div class="th-job-name" title="${this._jobHeaderTitle(j)}">${_escapeHtml(j.name)}</div></th>`).join('')}</tr></thead><tbody>${filteredPawns.map(p => { try {
           const avatarBg = _safeColor(p.avatarBg || AVATARS[(p.avatarIdx||0) % AVATARS.length].bg);
           const avatarColor = _safeColor(p.avatarColor || AVATARS[(p.avatarIdx||0) % AVATARS.length].color, '#ffffff');
           const pawnDisplayName = _pawnDisplayName(p, '?');
           const avatarIcon = _escapeHtml((pawnDisplayName || '?')[0].toUpperCase());
           const xeno = this.getXeno(p.xenotype);
+          const pidAttr = _escapeHtml(p.id);
+          const bioAgeText = p.bioAge != null && Number.isFinite(Number(p.bioAge)) ? ` · ${Number(p.bioAge)}y` : '';
           return `
-          <tr class="pawn-row" draggable="true" ondragstart="App.handleTableDragStart(event, '${p.id}')" ondragover="App.handleTableDragOver(event)" ondragleave="App.handleTableDragLeave(event)" ondrop="App.handleTableDrop(event, '${p.id}')" ondragend="App.handleTableDragEnd(event)">
+          <tr class="pawn-row" draggable="true" data-pawn-id="${pidAttr}" ondragstart="App.handleTableDragStart(event, this.dataset.pawnId)" ondragover="App.handleTableDragOver(event)" ondragleave="App.handleTableDragLeave(event)" ondrop="App.handleTableDrop(event, this.dataset.pawnId)" ondragend="App.handleTableDragEnd(event)">
             <td class="td-pawn-name">
               <div style="display:flex; align-items:center; gap:8px">
                 <span class="drag-handle" style="cursor:grab;color:var(--text3);font-size:calc(12px * var(--font-scale));flex-shrink:0;user-select:none" title="Drag to reorder">⠿</span>
                 <div class="avatar" style="width:calc(var(--f-base) * 1.8); height:calc(var(--f-base) * 1.8); font-size:var(--f-base); background:${avatarBg}; color:${avatarColor}; border:1px solid var(--border-med)">${avatarIcon}</div>
                 <div style="flex:1; min-width:0">
-                  <input class="pawn-name-inline" value="${_escapeHtml(pawnDisplayName)}" oninput="App.renameNickname('${p.id}', this.value)" style="font-weight:700; font-size:var(--table-font-size); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; width:100%; background:transparent; border:none; border-bottom:1px dashed var(--border); color:var(--text); outline:none; padding:1px 2px" onfocus="this.style.borderBottomColor='var(--accent)';this.style.background='var(--surface3)'" onblur="this.style.borderBottomColor='var(--border)';this.style.background='transparent'">
-                  <div style="font-size:var(--f-xs); color:${_safeColor(xeno.color)}; opacity:0.8; font-weight:600">${_escapeHtml(xeno.label)}${p.bioAge != null ? ` · ${p.bioAge}y` : ''}${(xeno.uvSensitivity||0) >= 1 ? ' · UV' : ''}</div>
+                  <input class="pawn-name-inline" value="${_escapeHtml(pawnDisplayName)}" data-pawn-id="${pidAttr}" oninput="App.renameNickname(this.dataset.pawnId, this.value)" style="font-weight:700; font-size:var(--table-font-size); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; width:100%; background:transparent; border:none; border-bottom:1px dashed var(--border); color:var(--text); outline:none; padding:1px 2px" onfocus="this.style.borderBottomColor='var(--accent)';this.style.background='var(--surface3)'" onblur="this.style.borderBottomColor='var(--border)';this.style.background='transparent'">
+                  <div style="font-size:var(--f-xs); color:${_safeColor(xeno.color)}; opacity:0.8; font-weight:600">${_escapeHtml(xeno.label)}${bioAgeText}${(xeno.uvSensitivity||0) >= 1 ? ' · UV' : ''}</div>
                 </div>
               </div>
             </td>
@@ -787,7 +819,7 @@ Object.assign(App, {
         <div style="display:flex; flex-direction:column; align-items:center; gap:4px; padding:4px 0">
           <div class="avatar" style="width:calc(var(--f-base) * 1.8); height:calc(var(--f-base) * 1.8); font-size:var(--f-base); background:${avatarBg}; color:${avatarColor}; border:1px solid var(--border-med)">${avatarIcon}</div>
           <div style="font-weight:700; font-size:var(--table-font-size); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:80px">${_escapeHtml(pawnDisplayName)}</div>
-          <div style="font-size:var(--f-xs); color:${_safeColor(xeno.color)}; opacity:0.8; font-weight:600">${_escapeHtml(xeno.label)}${p.bioAge != null ? ` · ${p.bioAge}y` : ''}${(xeno.uvSensitivity||0) >= 1 ? ' UV' : ''}</div>
+          <div style="font-size:var(--f-xs); color:${_safeColor(xeno.color)}; opacity:0.8; font-weight:600">${_escapeHtml(xeno.label)}${p.bioAge != null && Number.isFinite(Number(p.bioAge)) ? ` · ${Number(p.bioAge)}y` : ''}${(xeno.uvSensitivity||0) >= 1 ? ' UV' : ''}</div>
         </div>
       </th>`;
     } catch(err) { return `<th class="th-job" style="color:var(--p4-txt)">!</th>`; } }).join('');
@@ -795,13 +827,13 @@ Object.assign(App, {
     // One row per job
     let lastCat = null;
     const rows = filteredJobs.map(j => {
-      const catRow = j.cat !== lastCat ? `<tr><td colspan="${filteredPawns.length + 1}" style="padding:4px 10px; background:var(--surface2); font-size:var(--cat-font-size); font-weight:700; color:var(--text2); border:1px solid var(--border)"><input class="cat-label-input" value="${_escapeHtml(this.state.catLabels[j.cat] || CAT_LABELS[j.cat] || j.cat)}" oninput="App.updateCatLabel('${j.cat}', this.value)" style="width:100%"></td></tr>` : '';
+      const catRow = j.cat !== lastCat ? `<tr><td colspan="${filteredPawns.length + 1}" style="padding:4px 10px; background:var(--surface2); font-size:var(--cat-font-size); font-weight:700; color:var(--text2); border:1px solid var(--border)"><input class="cat-label-input" value="${_escapeHtml(this.state.catLabels[j.cat] || CAT_LABELS[j.cat] || j.cat)}" data-cat-id="${_escapeHtml(j.cat)}" oninput="App.updateCatLabel(this.dataset.catId, this.value)" style="width:100%"></td></tr>` : '';
       lastCat = j.cat;
       const cells = filteredPawns.map(p => {
         const prio = this.state.priorities[p.id]?.[j.id];
         return this._c7GridCellHTML(p.id, j, prio, pawnContexts.get(p.id), p);
       }).join('');
-      return `${catRow}<tr class="pawn-row"><td class="td-pawn-name" draggable="true" ondragstart="App._jobColDragStart(event,'${j.id}')" ondragover="App._jobColDragOver(event)" ondrop="App._jobColDrop(event,'${j.id}')" style="white-space:nowrap; font-size:var(--job-font-size); font-weight:700; cursor:grab" title="${this._jobHeaderTitle(j)}">${_escapeHtml(j.name)}</td>${cells}</tr>`;
+      return `${catRow}<tr class="pawn-row"><td class="td-pawn-name" draggable="true" data-job-id="${_escapeHtml(j.id)}" ondragstart="App._jobColDragStart(event,this.dataset.jobId)" ondragover="App._jobColDragOver(event)" ondrop="App._jobColDrop(event,this.dataset.jobId)" style="white-space:nowrap; font-size:var(--job-font-size); font-weight:700; cursor:grab" title="${this._jobHeaderTitle(j)}">${_escapeHtml(j.name)}</td>${cells}</tr>`;
     }).join('');
 
     wrap.innerHTML = `<div class="h-table-scroll"><table class="h-table"><thead><tr class="job-header-row"><th class="th-pawn-name" style="position:sticky;left:0;top:0;z-index:13;background:var(--surface2)">Job ${tooltip}</th>${pawnHeaders}</tr></thead><tbody>${rows}</tbody></table></div>`;

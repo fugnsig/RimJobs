@@ -8,7 +8,7 @@ Object.assign(App, {
   _daysToQuadrum(totalDays) {
     // totalDays is 1-indexed (day 1 = Aprimay 1, year 5500)
     const td = Number(totalDays);
-    const d = Math.max(0, (Number.isFinite(td) ? td : 1) - 1);
+    const d = Math.max(0, Math.floor((Number.isFinite(td) ? td : 1) - 1));
     const year = 5500 + Math.floor(d / 60);
     const dayInYear = d % 60;
     const quadrumIdx = Math.floor(dayInYear / 15);
@@ -76,12 +76,12 @@ Object.assign(App, {
 
   _lerpTable(value, table) {
     // table is array of [x, y] pairs sorted by x
-    if (value <= table[0][0]) return table[0][1];
+    if (!Array.isArray(table) || table.length === 0) return 0; if (!Number.isFinite(value) || value <= table[0][0]) return table[0][1];
     if (value >= table[table.length - 1][0]) return table[table.length - 1][1];
     for (let i = 0; i < table.length - 1; i++) {
       const [x0, y0] = table[i], [x1, y1] = table[i + 1];
       if (value >= x0 && value <= x1) {
-        const t = (value - x0) / (x1 - x0);
+        if (x1 === x0) return y1; const t = (value - x0) / (x1 - x0);
         return y0 + t * (y1 - y0);
       }
     }
@@ -182,8 +182,8 @@ Object.assign(App, {
     const hasRandom = r.storyteller === 'randy' || (customST && customST.randomFactor);
     const rLow = (customST && customST.randomLow) || 0.5;
     const rHigh = (customST && customST.randomHigh) || 1.5;
-    const pointsLow  = hasRandom ? Math.round(calc.raidPoints * rLow) : calc.raidPoints;
-    const pointsHigh = hasRandom ? Math.round(calc.raidPoints * rHigh) : calc.raidPoints;
+    const pointsLow  = hasRandom ? Math.max(35, Math.min(10000, Math.round(calc.raidPoints * rLow))) : calc.raidPoints;
+    const pointsHigh = hasRandom ? Math.max(35, Math.min(10000, Math.round(calc.raidPoints * rHigh))) : calc.raidPoints;
 
     const disabled = !calc.allowBigThreats;
     const status = disabled ? 'Raids disabled' : hasRandom ? 'Unpredictable' : 'Timing uncertain';
@@ -256,7 +256,7 @@ Object.assign(App, {
         <span style="flex:1; color:var(--text)">${_escapeHtml(s.name)}</span>
         <span style="color:var(--text3)">${s.minDays}-${s.maxDays}d</span>
         ${s.randomFactor ? '<span style="color:var(--accent); font-size:calc(9px * var(--font-scale))" title="Random factor ×0.5-1.5">RNG</span>' : ''}
-        <button class="btn" style="padding:0 4px; font-size:calc(10px * var(--font-scale)); min-width:0; line-height:1.2" onclick="App.deleteCustomStoryteller('${_escapeHtml(s.id)}')" title="Remove">&times;</button>
+        <button class="btn" style="padding:0 4px; font-size:calc(10px * var(--font-scale)); min-width:0; line-height:1.2" data-st-id="${_escapeHtml(s.id)}" onclick="App.deleteCustomStoryteller(this.dataset.stId)" title="Remove">&times;</button>
       </div>`
     ).join('');
 
@@ -499,9 +499,9 @@ Object.assign(App, {
   },
 
   updateRaidField(field, value) {
-    let num = parseFloat(value) || 0;
+    if (field === 'adaptDays' && (value === '' || value == null)) { this.state.raid[field] = null; this.updateRaidToolbar(); this._updateRaidDisplay(); this.triggerAutoSave(); return; } let num = parseFloat(value); if (!Number.isFinite(num)) num = 0;
     // Clamp AdaptDays to real game bounds
-    if (field === 'adaptDays') num = Math.max(-60, Math.min(100, num));
+    if (field === 'adaptDays') num = Math.max(-60, Math.min(100, num)); else num = Math.max(0, num);
     this.state.raid[field] = num;
     this.updateRaidToolbar();
     this._updateRaidDisplay();

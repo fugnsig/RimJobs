@@ -1,4 +1,4 @@
-const { app, BrowserWindow, globalShortcut, ipcMain, screen, Tray, Menu, dialog, clipboard, shell, nativeTheme } = require('electron');
+const { app, BrowserWindow, globalShortcut, ipcMain, screen, Tray, Menu, dialog, clipboard, shell, nativeTheme, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -14,6 +14,32 @@ const APP_VERSION = require('./package.json').version;
 
 // ─── Auto-elevate to admin (needed for WH_KEYBOARD_LL to intercept game input) ───
 function isAdmin() {
+  // Prefer the native Win32 token API (instant, zero child processes, works even
+  // when the LanmanServer service is disabled). Fall back to `net session` only
+  // if koffi/Win32 probing fails.
+  try {
+    const koffi = require('koffi');
+    const kernel32 = koffi.load('kernel32.dll');
+    const advapi32 = koffi.load('advapi32.dll');
+    const GetCurrentProcess = kernel32.func('void* __stdcall GetCurrentProcess()');
+    const CloseHandle = kernel32.func('int __stdcall CloseHandle(void* hObject)');
+    const OpenProcessToken = advapi32.func('int __stdcall OpenProcessToken(void* ProcessHandle, uint32 DesiredAccess, void** TokenHandle)');
+    const GetTokenInformation = advapi32.func('int __stdcall GetTokenInformation(void* TokenHandle, int TokenInformationClass, void* TokenInformation, uint32 TokenInformationLength, uint32* ReturnLength)');
+    const TOKEN_QUERY = 0x0008;
+    const TokenElevation = 20;
+    const tokenOut = [null];
+    if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, tokenOut) && tokenOut[0]) {
+      try {
+        const buf = Buffer.alloc(4);
+        const retLen = [0];
+        if (GetTokenInformation(tokenOut[0], TokenElevation, buf, 4, retLen)) {
+          return buf.readUInt32LE(0) !== 0;
+        }
+      } finally {
+        try { CloseHandle(tokenOut[0]); } catch (_) {}
+      }
+    }
+  } catch (_) { /* fall back below */ }
   try { execSync('net session', { stdio: 'ignore' }); return true; }
   catch (_) { return false; }
 }
@@ -35,20 +61,23 @@ if (!isAdmin()) {
         defaultId: 0,
         icon: path.join(__dirname, 'files', 'rimjobs.ico')
       });
-      // Mark that we have shown the dialog
-      try { fs.mkdirSync(markerDir, { recursive: true }); fs.writeFileSync(markerFile, '1'); } catch (_) {}
     }
 
     // Use native ShellExecuteW with 'runas' verb, the proper Windows elevation API
     const koffi = require('koffi');
     const shell32 = koffi.load('shell32.dll');
-    const ShellExecuteW = shell32.func('void* __stdcall ShellExecuteW(void* hwnd, str16 lpOperation, str16 lpFile, str16 lpParameters, str16 lpDirectory, int nShowCmd)');
+    const ShellExecuteW = shell32.func('uintptr __stdcall ShellExecuteW(void* hwnd, str16 lpOperation, str16 lpFile, str16 lpParameters, str16 lpDirectory, int nShowCmd)');
 
     // For portable builds, PORTABLE_EXECUTABLE_FILE is the original .exe path
     const exePath = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
-    const args = process.env.PORTABLE_EXECUTABLE_FILE ? '' : process.argv.slice(1).join(' ');
+    const quoteArg = a => (/\s|"/.test(a) ? '"' + String(a).replace(/"/g, '\\"') + '"' : String(a));
+    const args = process.env.PORTABLE_EXECUTABLE_FILE ? '' : process.argv.slice(1).map(quoteArg).join(' ');
 
-    ShellExecuteW(null, 'runas', exePath, args, null, 1);
+    const shellRes = Number(ShellExecuteW(null, 'runas', exePath, args, null, 1));
+    if (firstRun && shellRes > 32) {
+      // Mark shown only after elevation succeeded (not when UAC was cancelled)
+      try { fs.mkdirSync(markerDir, { recursive: true }); fs.writeFileSync(markerFile, '1'); } catch (_) {}
+    }
     app.exit(0);
   });
   // Prevent the rest of main.js from running in the non-admin instance
@@ -418,11 +447,11 @@ keyboardHook.install((event) => {
       ).then((text) => {
         if (text) {
           clipboard.writeText(text);
-          const safe = text.length > 60 ? text.slice(0, 57) + '...' : text;
-          const escaped = safe.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\n/g, ' ');
-          win.webContents.executeJavaScript(
-            "if(typeof App!=='undefined'&&App.toast)App.toast('Copied: " + escaped + "');"
-          ).catch(() => {});
+          const safe = text.replace(/[\r\n\u2028\u2029]+/g, ' ');
+          const preview = safe.length > 60 ? safe.slice(0, 57) + '...' : safe;
+          if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) {
+            win.webContents.send('clipboard-copied', preview);
+          }
         }
       }).catch(() => {});
     }
@@ -504,8 +533,18 @@ function createWindow() {
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
-      nodeIntegration: false
+      nodeIntegration: false,
+      sandbox: true
     }
+  });
+
+  if (typeof win.webContents.setWindowOpenHandler === 'function') {
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  }
+  win.webContents.on('will-navigate', (event, url) => {
+    const allowed = String(url || '').startsWith('file:///')
+      && String(url || '').toLowerCase().endsWith('/rimjobs.html');
+    if (!allowed) event.preventDefault();
   });
 
   appRevealed = false;
@@ -630,7 +669,7 @@ function createWindow() {
     appendCrashReport('renderer.unresponsive');
     dialog.showMessageBox({
       type: 'warning',
-      title: 'RimJobs -Not Responding',
+      title: 'RimJobs - Not Responding',
       message: 'The overlay has stopped responding.\n\nWait a moment, or click Reload to restart the interface.',
       buttons: ['Wait', 'Reload'],
       defaultId: 0
@@ -716,10 +755,19 @@ function createCollapsedLogoWindow() {
     hasShadow: false,
     icon: path.join(__dirname, 'files', 'rimjobs.ico'),
     webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
+      preload: path.join(__dirname, 'preload-logo.js'),
       contextIsolation: true,
-      nodeIntegration: false
+      nodeIntegration: false,
+      sandbox: true
     }
+  });
+  if (typeof collapsedLogoWin.webContents.setWindowOpenHandler === 'function') {
+    collapsedLogoWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  }
+  collapsedLogoWin.webContents.on('will-navigate', (event, url) => {
+    const allowed = String(url || '').startsWith('file:///')
+      && String(url || '').toLowerCase().endsWith('/collapsed-logo.html');
+    if (!allowed) event.preventDefault();
   });
   collapsedLogoWin.setAlwaysOnTop(alwaysOnTop, 'screen-saver');
   collapsedLogoWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
@@ -782,6 +830,14 @@ function restoreFromCollapsedLogo() {
 
 app.whenReady().then(() => {
   appendCrashReport('app.session-start', { platform: process.platform, arch: process.arch });
+  // Enforce the offline guarantee at the Chromium network layer: cancel any
+  // non-local network request from renderer windows.
+  if (session && session.defaultSession && session.defaultSession.webRequest) {
+    session.defaultSession.webRequest.onBeforeRequest(
+      { urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] },
+      (_details, callback) => callback({ cancel: true })
+    );
+  }
   createWindow();
   createCollapsedLogoWindow();
   screen.on('display-metrics-changed', (_event, display, changedMetrics) => {
@@ -883,6 +939,73 @@ ipcMain.handle('open-external', (_, url) => {
   }
 });
 
+// ─── Path validation & native dialog helpers ───
+const approvedSaveReadPaths = new Set();
+const approvedProjectFilePaths = new Set();
+
+function normalisePathKey(p) {
+  if (typeof p !== 'string' || !p.trim()) return '';
+  try { return path.resolve(p).toLowerCase(); } catch (_) { return ''; }
+}
+
+function isBlockedSystemPath(filePath) {
+  const resolved = normalisePathKey(filePath);
+  if (!resolved) return true;
+  const blockedRoots = [
+    process.env.WINDIR,
+    process.env.SYSTEMROOT,
+    process.env.PROGRAMFILES,
+    process.env['PROGRAMFILES(X86)'],
+    process.env.PROGRAMDATA
+  ].filter(Boolean).map(normalisePathKey).filter(Boolean);
+  return blockedRoots.some(root => resolved === root || resolved.startsWith(root + '\\'));
+}
+
+function isAllowedProjectJsonPath(filePath, forWrite) {
+  if (typeof filePath !== 'string' || !filePath.trim()) return false;
+  const resolved = normalisePathKey(filePath);
+  if (!resolved || !resolved.endsWith('.json')) return false;
+  if (forWrite && isBlockedSystemPath(resolved)) return false;
+  if (approvedProjectFilePaths.has(resolved)) return true;
+  // Permit reopening an existing user-configured .json project file across restarts
+  try {
+    if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+      approvedProjectFilePaths.add(resolved);
+      return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
+function isAllowedRwsPath(filePath) {
+  if (typeof filePath !== 'string' || !filePath.trim()) return false;
+  const resolved = normalisePathKey(filePath);
+  if (!resolved || !resolved.endsWith('.rws')) return false;
+  if (approvedSaveReadPaths.has(resolved)) return true;
+  try {
+    if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+      approvedSaveReadPaths.add(resolved);
+      return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
+async function runNativeDialog(fn) {
+  const lowerOverlay = !!(win && !win.isDestroyed() && win.isAlwaysOnTop());
+  try {
+    if (lowerOverlay) win.setAlwaysOnTop(false);
+    return await fn();
+  } finally {
+    if (win && !win.isDestroyed()) {
+      win.showInactive();
+      win.setAlwaysOnTop(alwaysOnTop, 'screen-saver');
+      forceTaskbar();
+      isVisible = true;
+    }
+  }
+}
+
 // ─── Save file import ───
 // Decode the colony's current wealth from a save's History wealth recorders. RimWorld does
 // not serialise WealthWatcher; instead the History tab graph stores periodic samples (every
@@ -900,7 +1023,7 @@ function extractColonyWealth(xml) {
     let m;
     while ((m = re.exec(grp[1]))) {
       let bytes = Buffer.from(m[3].replace(/\s+/g, ''), 'base64');
-      if (m[2] === 'recordsDeflate') bytes = zlib.inflateRawSync(bytes);
+      if (m[2] === 'recordsDeflate') bytes = zlib.inflateRawSync(bytes, { maxOutputLength: 16 * 1024 * 1024 });
       const n = Math.floor(bytes.length / 4);
       if (n < 1) continue;
       out[m[1]] = bytes.readFloatLE((n - 1) * 4);
@@ -947,11 +1070,13 @@ async function extractColonyWealthFromFile(filePath) {
 }
 
 async function describeSaveFile(filePath) {
-  if (!filePath || !fs.existsSync(filePath)) return { error: 'File not found' };
+  if (!isAllowedRwsPath(filePath)) return { error: 'Invalid or unavailable save file' };
   const stat = await fs.promises.stat(filePath);
+  if (!stat.isFile()) return { error: 'Selected path is not a file' };
   return {
     filePath,
     bytes: stat.size,
+    mtimeMs: stat.mtimeMs,
     wealth: await extractColonyWealthFromFile(filePath)
   };
 }
@@ -989,19 +1114,20 @@ ipcMain.handle('open-save-file', async () => {
   appendCrashReport('save.picker-closed', { cancelled: !!result.canceled });
   if (result.canceled || !result.filePaths[0]) return null;
   const filePath = result.filePaths[0];
-  // Warn on very large save files (>150MB) -could cause high memory usage
-  const stat = fs.statSync(filePath);
+  approvedSaveReadPaths.add(normalisePathKey(filePath));
+  // Warn on very large save files (>150MB) - could cause high memory usage
+  const stat = await fs.promises.stat(filePath);
   appendCrashReport('save.file-selected', { bytes: stat.size });
   const sizeMB = stat.size / (1024 * 1024);
   if (sizeMB > 150) {
-    const proceed = dialog.showMessageBoxSync(win, {
+    const { response: proceed } = await runNativeDialog(() => dialog.showMessageBox({
       type: 'warning',
       title: 'Large Save File',
       message: `This save file is ${sizeMB.toFixed(0)}MB. Very large files may use significant memory and take a while to parse. Continue?`,
       buttons: ['Continue', 'Cancel'],
       defaultId: 0,
       icon: path.join(__dirname, 'files', 'rimjobs.ico')
-    });
+    }));
     if (proceed === 1) return null;
   }
   const descriptor = await describeSaveFile(filePath);
@@ -1023,20 +1149,30 @@ ipcMain.handle('read-save-file', async (_, filePath) => {
 // Stream save text to the renderer in bounded chunks. Returning an entire 50 MB
 // string through invoke keeps another full copy alive in the main-process V8 heap,
 // so a later re-import can exhaust the system commit limit before parsing starts.
-ipcMain.handle('read-save-file-chunk', async (_event, filePath, offset, requestedBytes) => {
+ipcMain.handle('read-save-file-chunk', async (_event, filePath, offset, requestedBytes, expectedMeta) => {
   const chunkBytes = Math.min(1024 * 1024, Math.max(64 * 1024, Number(requestedBytes) || 1024 * 1024));
   const position = Math.max(0, Number(offset) || 0);
-  if (!filePath || !fs.existsSync(filePath)) return { error: 'File not found' };
+  if (!isAllowedRwsPath(filePath)) return { error: 'Invalid or unavailable save file' };
   const handle = await fs.promises.open(filePath, 'r');
   try {
     const stat = await handle.stat();
-    if (position >= stat.size) return { data: Buffer.alloc(0), bytesRead: 0, totalBytes: stat.size };
+    if (!stat.isFile()) return { error: 'Selected path is not a file' };
+    if (expectedMeta && typeof expectedMeta === 'object') {
+      if (Number.isFinite(expectedMeta.bytes) && stat.size !== expectedMeta.bytes) {
+        return { error: 'Save file changed while reading. Please retry.' };
+      }
+      if (Number.isFinite(expectedMeta.mtimeMs) && Math.abs(stat.mtimeMs - expectedMeta.mtimeMs) > 1) {
+        return { error: 'Save file changed while reading. Please retry.' };
+      }
+    }
+    if (position >= stat.size) return { data: Buffer.alloc(0), bytesRead: 0, totalBytes: stat.size, mtimeMs: stat.mtimeMs };
     const buffer = Buffer.allocUnsafe(Math.min(chunkBytes, stat.size - position));
     const result = await handle.read(buffer, 0, buffer.length, position);
     return {
       data: buffer.subarray(0, result.bytesRead),
       bytesRead: result.bytesRead,
-      totalBytes: stat.size
+      totalBytes: stat.size,
+      mtimeMs: stat.mtimeMs
     };
   } finally {
     await handle.close();
@@ -1047,36 +1183,36 @@ ipcMain.handle('read-save-file-chunk', async (_event, filePath, offset, requeste
 // Recursively finds all XML files containing XenotypeDef in a directory tree.
 // Returns concatenated XML content for parsing in the renderer.
 ipcMain.handle('scan-xenotype-defs', async (_, dirPath) => {
-  const fs = require('fs');
+  const fsp = fs.promises;
   const pathMod = require('path');
 
   if (!dirPath || !fs.existsSync(dirPath)) return { error: 'Directory not found: ' + dirPath };
+  const yieldToMain = () => new Promise(resolve => setImmediate(resolve));
 
   const xmlFiles = [];
-  const walk = (dir, depth) => {
+  const walk = async (dir, depth) => {
     if (depth > 8) return; // safety limit
     try {
-      const entries = fs.readdirSync(dir, { withFileTypes: true });
+      const entries = await fsp.readdir(dir, { withFileTypes: true });
       for (const e of entries) {
         const full = pathMod.join(dir, e.name);
         if (e.isDirectory()) {
-          walk(full, depth + 1);
+          await walk(full, depth + 1);
         } else if (e.name.endsWith('.xml')) {
           xmlFiles.push(full);
         }
       }
     } catch (_) { /* skip permission errors */ }
   };
-  walk(dirPath, 0);
+  await walk(dirPath, 0);
 
-  // Read each XML and check for XenotypeDef
+  // Read each XML asynchronously in batches so WH_KEYBOARD_LL is never blocked
   let combined = '<Defs>\n';
   let fileCount = 0;
-  for (const f of xmlFiles) {
+  for (let i = 0; i < xmlFiles.length; i++) {
     try {
-      const content = fs.readFileSync(f, 'utf-8');
+      const content = await fsp.readFile(xmlFiles[i], 'utf-8');
       if (content.includes('XenotypeDef')) {
-        // Extract just the XenotypeDef blocks
         const matches = content.match(/<XenotypeDef[\s>][\s\S]*?<\/XenotypeDef>/g);
         if (matches) {
           combined += matches.join('\n') + '\n';
@@ -1084,6 +1220,7 @@ ipcMain.handle('scan-xenotype-defs', async (_, dirPath) => {
         }
       }
     } catch (_) { /* skip unreadable files */ }
+    if ((i % 40) === 0) await yieldToMain();
   }
   combined += '</Defs>';
   return { xml: combined, fileCount, totalScanned: xmlFiles.length };
@@ -1484,8 +1621,11 @@ ipcMain.handle('scan-trait-gene-defs', async (event, dirPath, options) => {
   };
   if (cacheFile) {
     try {
-      const raw = JSON.parse(fs.readFileSync(cacheFile, 'utf-8'));
-      if (raw && raw.v === CACHE_VERSION && raw.files) oldFiles = raw.files;
+      const cacheStat = await fsp.stat(cacheFile);
+      if (cacheStat.size <= 128 * 1024 * 1024) {
+        const raw = JSON.parse(await fsp.readFile(cacheFile, 'utf-8'));
+        if (raw && raw.v === CACHE_VERSION && raw.files) oldFiles = raw.files;
+      }
     } catch (_) { oldFiles = {}; }
   }
   const newFiles = {};
@@ -1892,19 +2032,18 @@ ipcMain.handle('scan-def-labels', async (event, installPath) => {
     'textures', 'sounds', 'assemblies', 'source', 'languages',
     'about', 'news', '.git', '.svn', 'node_modules', 'patches'
   ]);
-  // Only scan directories likely to contain defs
-  const DEF_HINT_DIRS = new Set(['defs', '1.4', '1.5', 'common', 'core', 'data']);
 
+  const yieldToMain = () => new Promise(resolve => setImmediate(resolve));
   const xmlFiles = [];
-  const walk = (dir, depth) => {
+  const walk = async (dir, depth) => {
     if (depth > 8) return;
     try {
-      const entries = fs.readdirSync(dir, { withFileTypes: true });
+      const entries = await fsp.readdir(dir, { withFileTypes: true });
       for (const e of entries) {
         if (e.isDirectory()) {
           const lower = e.name.toLowerCase();
           if (!SKIP_DIRS.has(lower)) {
-            walk(pathMod.join(dir, e.name), depth + 1);
+            await walk(pathMod.join(dir, e.name), depth + 1);
           }
         } else if (e.name.endsWith('.xml')) {
           xmlFiles.push(pathMod.join(dir, e.name));
@@ -1913,7 +2052,7 @@ ipcMain.handle('scan-def-labels', async (event, installPath) => {
     } catch (_) {}
   };
   for (const root of scanRoots) {
-    if (fs.existsSync(root)) walk(root, 0);
+    if (fs.existsSync(root)) { await walk(root, 0); await yieldToMain(); }
   }
 
   // Extract defName -> label pairs from all XML files
@@ -1932,8 +2071,6 @@ ipcMain.handle('scan-def-labels', async (event, installPath) => {
   let filesRead = 0;
   const sender = event.sender;
   const total = xmlFiles.length;
-
-  const yieldToMain = () => new Promise(resolve => setImmediate(resolve));
 
   // Footprint inheritance: ThingDef <size> can live on an abstract parent, so
   // collect direct sizes + ParentName per def (concrete AND abstract) and resolve
@@ -2132,42 +2269,46 @@ ipcMain.handle('scan-mod-equipment', async (event, installPath, options) => {
     'about', 'news', '.git', '.svn', 'node_modules', 'patches'
   ]);
 
-  // Build mod name lookup from About.xml files
+  // Build mod name lookup from About.xml files (cached per directory, async)
   const modNames = {};
-  const resolveModName = (filePath) => {
-    // Walk up to find the mod root (contains About/About.xml)
-    let dir = pathMod.dirname(filePath);
+  const modDirCache = new Map();
+  const resolveModName = async (filePath) => {
+    const startDir = pathMod.dirname(filePath);
+    if (modDirCache.has(startDir)) return modDirCache.get(startDir);
+    const visited = [];
+    let dir = startDir;
+    let found = '';
     for (let i = 0; i < 8; i++) {
+      if (modDirCache.has(dir)) { found = modDirCache.get(dir); break; }
+      visited.push(dir);
       const aboutXml = pathMod.join(dir, 'About', 'About.xml');
-      if (fs.existsSync(aboutXml)) {
-        if (!modNames[dir]) {
-          try {
-            const about = fs.readFileSync(aboutXml, 'utf-8');
-            const nameMatch = about.match(/<name>(.*?)<\/name>/i);
-            modNames[dir] = nameMatch ? nameMatch[1].trim() : pathMod.basename(dir);
-          } catch (_) {
-            modNames[dir] = pathMod.basename(dir);
-          }
-        }
-        return modNames[dir];
-      }
+      if (dir in modNames) { found = modNames[dir]; break; }
+      try {
+        const about = await fsp.readFile(aboutXml, 'utf-8');
+        const nameMatch = about.match(/<name>(.*?)<\/name>/i);
+        modNames[dir] = nameMatch ? nameMatch[1].trim() : pathMod.basename(dir);
+        found = modNames[dir];
+        break;
+      } catch (_) {}
       const parent = pathMod.dirname(dir);
       if (parent === dir) break;
       dir = parent;
     }
-    return '';
+    for (const d of visited) modDirCache.set(d, found);
+    return found;
   };
 
-  // Collect all XML file paths (tagged with source for vanilla filtering)
+  const yieldToMain = () => new Promise(resolve => setImmediate(resolve));
+  // Collect all XML file paths asynchronously so the keyboard hook never stalls
   const xmlFiles = [];
-  const walk = (dir, depth, source) => {
+  const walk = async (dir, depth, source) => {
     if (depth > 8) return;
     try {
-      const entries = fs.readdirSync(dir, { withFileTypes: true });
+      const entries = await fsp.readdir(dir, { withFileTypes: true });
       for (const e of entries) {
         if (e.isDirectory()) {
           const lower = e.name.toLowerCase();
-          if (!SKIP_DIRS.has(lower)) walk(pathMod.join(dir, e.name), depth + 1, source);
+          if (!SKIP_DIRS.has(lower)) await walk(pathMod.join(dir, e.name), depth + 1, source);
         } else if (e.name.endsWith('.xml')) {
           xmlFiles.push({ path: pathMod.join(dir, e.name), source });
         }
@@ -2175,7 +2316,7 @@ ipcMain.handle('scan-mod-equipment', async (event, installPath, options) => {
     } catch (_) {}
   };
   for (const root of scanRoots) {
-    if (fs.existsSync(root.path)) walk(root.path, 0, root.source);
+    if (fs.existsSync(root.path)) { await walk(root.path, 0, root.source); await yieldToMain(); }
   }
 
   const weapons = [];
@@ -2380,19 +2521,22 @@ ipcMain.handle('scan-mod-equipment', async (event, installPath, options) => {
   const BATCH_SIZE = 40;
   const sender = event.sender;
   const total = xmlFiles.length;
-  const yieldToMain = () => new Promise(resolve => setImmediate(resolve));
 
-  // ── Pass 1: Read all files and collect abstract ThingDefs ──
-  const fileContents = []; // { content, path, source }
+  // ── Pass 1: Read all files, collect abstract/projectile ThingDefs, and retain
+  // only non-vanilla files that actually contain concrete ThingDefs so large
+  // modlists do not buffer unrelated XMLs in memory. ──
+  const equipmentFiles = []; // { path, source }
   for (let i = 0; i < total; i += BATCH_SIZE) {
     const batch = xmlFiles.slice(i, i + BATCH_SIZE);
     const results = await Promise.allSettled(
       batch.map(f => fsp.readFile(f.path, 'utf-8').then(content => ({ content, path: f.path, source: f.source })))
     );
     for (const r of results) {
-      if (r.status === 'fulfilled') {
+      if (r.status === 'fulfilled' && r.value.content.includes('<ThingDef')) {
         collectAbstracts(r.value.content);
-        fileContents.push(r.value);
+        if (r.value.source !== 'vanilla') {
+          equipmentFiles.push({ path: r.value.path, source: r.value.source });
+        }
       }
     }
     if (sender && !sender.isDestroyed()) {
@@ -2401,7 +2545,7 @@ ipcMain.handle('scan-mod-equipment', async (event, installPath, options) => {
     await yieldToMain();
   }
 
-  const parseEquipment = (content, filePath, fileSource) => {
+  const parseEquipment = async (content, filePath, fileSource) => {
     if (!content.includes('<ThingDef')) return;
     thingDefRe.lastIndex = 0;
     let m;
@@ -2452,7 +2596,7 @@ ipcMain.handle('scan-mod-equipment', async (event, installPath, options) => {
       if (isWeapon) {
         seenDefs.add(defName);
         const label = stripMarkup(tagVal(block, 'label')) || defName;
-        const modName = resolveModName(filePath);
+        const modName = await resolveModName(filePath);
 
         // Extract statBases with parent inheritance resolution
         const sb = resolveStatBases(block, attrs);
@@ -2485,22 +2629,13 @@ ipcMain.handle('scan-mod-equipment', async (event, installPath, options) => {
         // AP from statBases or verb
         const ap = tagFloat(sb, 'ArmorPenetration') || tagFloat(vb, 'armorPenetrationBase');
 
-        // Projectile damage - resolve from same file first, then cross-file lookup
+        // Projectile damage - resolve via Pass 1 projectileDefs index (safe from
+        // cross-ThingDef regex bleed and unescaped regex metacharacters in defNames)
         let projDmg = 0;
         const projDef = tagVal(vb, 'defaultProjectile');
-        if (projDef) {
-          // Try same-file lookup first
-          const projBlockRe = new RegExp('<ThingDef[^>]*>[\\s\\S]*?<defName>\\s*' + projDef + '\\s*</defName>[\\s\\S]*?</ThingDef>');
-          const projBlock = content.match(projBlockRe);
-          if (projBlock) {
-            const dmgM = projBlock[0].match(/<damageAmountBase>(\d+(?:\.\d+)?)<\/damageAmountBase>/);
-            if (dmgM) projDmg = parseFloat(dmgM[1]) || 0;
-          }
-          // Cross-file fallback: check projectileDefs collected during first pass
-          if (!projDmg && projectileDefs[projDef]) {
-            const dmgM = projectileDefs[projDef].match(/<damageAmountBase>(\d+(?:\.\d+)?)<\/damageAmountBase>/);
-            if (dmgM) projDmg = parseFloat(dmgM[1]) || 0;
-          }
+        if (projDef && projectileDefs[projDef]) {
+          const dmgM = projectileDefs[projDef].match(/<damageAmountBase>(\d+(?:\.\d+)?)<\/damageAmountBase>/);
+          if (dmgM) projDmg = parseFloat(dmgM[1]) || 0;
         }
         // Fallback: inline damageAmountBase in the weapon def itself
         if (!projDmg) {
@@ -2614,10 +2749,10 @@ ipcMain.handle('scan-mod-equipment', async (event, installPath, options) => {
       if (isApparel) {
         seenDefs.add(defName);
         const label = stripMarkup(tagVal(block, 'label')) || defName;
-        const modName = resolveModName(filePath);
+        const modName = await resolveModName(filePath);
 
-        // Layer detection - resolve from parent chain if needed
-        const ab = resolveApparelBlock(block, attrs);
+        // Layer detection - reuse resolved apparel block from above
+        const ab = resolvedAb;
         const layerSection = ab.match(/<layers>([\s\S]*?)<\/layers>/);
         const layers = layerSection
           ? [...layerSection[1].matchAll(/<li>(.*?)<\/li>/g)].map(x => x[1].trim())
@@ -2819,7 +2954,7 @@ ipcMain.handle('scan-mod-equipment', async (event, installPath, options) => {
         if (fileSource === 'vanilla') continue;
         seenMaterials.add(defName);
         const label = stripMarkup(tagVal(block, 'label')) || defName;
-        const modName = resolveModName(filePath);
+        const modName = await resolveModName(filePath);
         const sb = resolveStatBases(block, attrs);
 
         // Stuff categories from <stuffProps><categories>
@@ -2869,14 +3004,19 @@ ipcMain.handle('scan-mod-equipment', async (event, installPath, options) => {
     }
   };
 
-  // ── Pass 2: Parse concrete equipment defs with inheritance resolution ──
-  const totalFiles = fileContents.length;
+  // ── Pass 2: Stream concrete equipment defs with inheritance resolution ──
+  const totalFiles = equipmentFiles.length;
   let filesRead = 0;
   for (let i = 0; i < totalFiles; i += BATCH_SIZE) {
-    const batch = fileContents.slice(i, i + BATCH_SIZE);
-    for (const fc of batch) {
-      parseEquipment(fc.content, fc.path, fc.source);
-      filesRead++;
+    const batch = equipmentFiles.slice(i, i + BATCH_SIZE);
+    const results = await Promise.allSettled(
+      batch.map(f => fsp.readFile(f.path, 'utf-8').then(content => ({ content, path: f.path, source: f.source })))
+    );
+    for (const r of results) {
+      if (r.status === 'fulfilled') {
+        await parseEquipment(r.value.content, r.value.path, r.value.source);
+        filesRead++;
+      }
     }
     if (sender && !sender.isDestroyed()) {
       try { sender.send('mod-scan-progress', { done: Math.min(i + BATCH_SIZE, totalFiles), total: totalFiles, pass: 2 }); } catch (_) {}
@@ -2904,11 +3044,11 @@ ipcMain.handle('pick-directory', async (_, defaultPath) => {
     'C:\\Program Files (x86)\\RimWorld'
   ].filter(Boolean);
   const dPath = candidates.find(p => { try { return fs.existsSync(p); } catch(_) { return false; } });
-  const result = await dialog.showOpenDialog(win, {
+  const result = await runNativeDialog(() => dialog.showOpenDialog({
     title: 'Select RimWorld or Mod Directory',
     defaultPath: dPath || undefined,
     properties: ['openDirectory']
-  });
+  }));
   if (result.canceled || !result.filePaths[0]) return null;
   return result.filePaths[0];
 });
@@ -3013,23 +3153,50 @@ ipcMain.handle('save-app-state', (_event, jsonString) => {
   return save;
 });
 
-// Save colony data to a user-chosen file path
-ipcMain.handle('save-to-file', async (_, filePath, jsonString) => {
-  const fs = require('fs');
+ipcMain.handle('clear-app-state', async () => {
   try {
-    fs.writeFileSync(filePath, jsonString, 'utf-8');
+    const paths = getInternalStatePaths();
+    for (const file of [paths.primary, paths.backup]) {
+      try { await fs.promises.unlink(file); } catch (e) { if (e && e.code !== 'ENOENT') throw e; }
+    }
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+});
+
+// Save colony data to a user-chosen .json file path (atomic write, restricted path)
+ipcMain.handle('save-to-file', async (_, filePath, jsonString) => {
+  if (!isAllowedProjectJsonPath(filePath, true)) {
+    return { ok: false, error: 'Save path must be an approved .json file outside protected system folders.' };
+  }
+  if (typeof jsonString !== 'string') return { ok: false, error: 'Invalid project payload.' };
+  if (Buffer.byteLength(jsonString, 'utf8') > INTERNAL_STATE_MAX_BYTES) {
+    return { ok: false, error: 'Project data exceeds the 64 MB safety limit.' };
+  }
+  const temp = filePath + '.' + process.pid + '.tmp';
+  try {
+    await fs.promises.writeFile(temp, jsonString, 'utf-8');
+    await fs.promises.rename(temp, filePath);
     return { ok: true };
   } catch (e) {
+    try { await fs.promises.unlink(temp); } catch (_) {}
     return { ok: false, error: e.message };
   }
 });
 
-// Load colony data from a file path
+// Load colony data from a user-chosen .json file path
 ipcMain.handle('load-from-file', async (_, filePath) => {
-  const fs = require('fs');
+  if (!isAllowedProjectJsonPath(filePath, false)) {
+    return { ok: false, error: 'Invalid or unavailable project file.' };
+  }
   try {
-    if (!fs.existsSync(filePath)) return { ok: false, error: 'File not found' };
-    const data = fs.readFileSync(filePath, 'utf-8');
+    const stat = await fs.promises.stat(filePath);
+    if (!stat.isFile()) return { ok: false, error: 'Selected path is not a file.' };
+    if (stat.size > INTERNAL_STATE_MAX_BYTES) {
+      return { ok: false, error: 'Project file exceeds the 64 MB safety limit.' };
+    }
+    const data = await fs.promises.readFile(filePath, 'utf-8');
     return { ok: true, data };
   } catch (e) {
     return { ok: false, error: e.message };
@@ -3038,12 +3205,13 @@ ipcMain.handle('load-from-file', async (_, filePath) => {
 
 // Pick a save file location
 ipcMain.handle('pick-save-location', async (_, defaultPath) => {
-  const result = await dialog.showSaveDialog(win, {
+  const result = await runNativeDialog(() => dialog.showSaveDialog({
     title: 'Choose Colony Save Location',
     defaultPath: defaultPath || 'rimjobs_colony.json',
     filters: [{ name: 'RimJobs Save', extensions: ['json'] }]
-  });
+  }));
   if (result.canceled || !result.filePath) return null;
+  approvedProjectFilePaths.add(normalisePathKey(result.filePath));
   return result.filePath;
 });
 
@@ -3069,11 +3237,23 @@ ipcMain.handle('export-edited-save', async (_, defaultName, text, sourcePath) =>
   const safe = (typeof defaultName === 'string' && defaultName ? defaultName.replace(/[^\w\- ]+/g, '_').trim() : '') || 'RimJobs_Edited';
   let defaultPath = safe + '.rws';
   try { const d = savesDir(); if (fs.existsSync(d)) defaultPath = path.join(d, defaultPath); } catch (e) { /* default cwd */ }
-  const result = await dialog.showSaveDialog(win, {
-    title: 'Export Edited Save',
-    defaultPath,
-    filters: [{ name: 'RimWorld Save', extensions: ['rws'] }]
-  });
+  let result;
+  const lowerOverlay = !!(win && typeof win.isDestroyed === 'function' && !win.isDestroyed()
+    && typeof win.isAlwaysOnTop === 'function' && win.isAlwaysOnTop());
+  try {
+    if (lowerOverlay) win.setAlwaysOnTop(false);
+    result = await dialog.showSaveDialog({
+      title: 'Export Edited Save',
+      defaultPath,
+      filters: [{ name: 'RimWorld Save', extensions: ['rws'] }]
+    });
+  } finally {
+    if (win && typeof win.isDestroyed === 'function' && !win.isDestroyed()) {
+      if (typeof win.showInactive === 'function') win.showInactive();
+      if (typeof win.setAlwaysOnTop === 'function') win.setAlwaysOnTop(typeof alwaysOnTop !== 'undefined' ? alwaysOnTop : true, 'screen-saver');
+      if (typeof forceTaskbar === 'function') forceTaskbar();
+    }
+  }
   if (result.canceled || !result.filePath) return null;
   try {
     // Resolve aliases and compare file identities before writing. A different
@@ -3093,7 +3273,7 @@ ipcMain.handle('export-edited-save', async (_, defaultName, text, sourcePath) =>
     if (sameFile) {
       return { ok: false, error: 'Choose a different filename. The original save cannot be overwritten.' };
     }
-    fs.writeFileSync(result.filePath, typeof text === 'string' ? text : '', 'utf-8');
+    await fs.promises.writeFile(result.filePath, typeof text === 'string' ? text : '', 'utf-8');
     return { ok: true, filePath: result.filePath };
   } catch (e) { return { ok: false, error: e.message }; }
 });
@@ -3109,34 +3289,33 @@ ipcMain.handle('export-blueprint-xml', async (_, defaultName, xml) => {
   const safe = (typeof defaultName === 'string' && defaultName ? defaultName.replace(/[^\w\- ]+/g, '_').trim() : '') || 'RimJobs_Blueprint';
   let defaultPath = safe + '.xml';
   try { const d = blueprintsDir(); if (fs.existsSync(d)) defaultPath = path.join(d, defaultPath); } catch (e) { /* default cwd */ }
-  const result = await dialog.showSaveDialog(win, {
+  const result = await runNativeDialog(() => dialog.showSaveDialog({
     title: 'Export Blueprint (Blueprints mod format)',
     defaultPath,
     filters: [{ name: 'Blueprint XML', extensions: ['xml'] }]
-  });
+  }));
   if (result.canceled || !result.filePath) return null;
   try {
     let out = typeof xml === 'string' ? xml : '';
     // Make the in-game <Name> match the file the user actually chose.
     const base = path.basename(result.filePath).replace(/\.xml$/i, '');
     const escaped = base.replace(/[<>&]/g, ch => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[ch]));
-    if (/<Name>[\s\S]*?<\/Name>/.test(out)) out = out.replace(/<Name>[\s\S]*?<\/Name>/, '<Name>' + escaped + '</Name>');
-    fs.writeFileSync(result.filePath, out, 'utf-8');
+    if (/<Name>[\s\S]*?<\/Name>/.test(out)) out = out.replace(/<Name>[\s\S]*?<\/Name>/, () => '<Name>' + escaped + '</Name>');
+    await fs.promises.writeFile(result.filePath, out, 'utf-8');
     return { ok: true, filePath: result.filePath };
   } catch (e) { return { ok: false, error: e.message }; }
 });
 ipcMain.handle('import-blueprint-xml', async () => {
-  const fs = require('fs');
   const maxBlueprintXmlBytes = 16 * 1024 * 1024;
   const opts = { title: 'Import Blueprint XML', filters: [{ name: 'Blueprint XML', extensions: ['xml'] }], properties: ['openFile'] };
   try { const d = blueprintsDir(); if (fs.existsSync(d)) opts.defaultPath = d; } catch (e) { /* default */ }
-  const result = await dialog.showOpenDialog(win, opts);
+  const result = await runNativeDialog(() => dialog.showOpenDialog(opts));
   if (result.canceled || !result.filePaths || !result.filePaths[0]) return null;
   try {
-    const stat = fs.statSync(result.filePaths[0]);
+    const stat = await fs.promises.stat(result.filePaths[0]);
     if (!stat.isFile()) return { ok: false, error: 'The selected path is not a file.' };
     if (stat.size > maxBlueprintXmlBytes) return { ok: false, error: 'Blueprint XML is larger than the 16 MB safety limit.' };
-    const xml = fs.readFileSync(result.filePaths[0], 'utf-8');
+    const xml = await fs.promises.readFile(result.filePaths[0], 'utf-8');
     return { ok: true, xml, filePath: result.filePaths[0] };
   }
   catch (e) { return { ok: false, error: e.message }; }
@@ -3519,19 +3698,20 @@ ipcMain.on('window-set-sizes', (_, widget, full) => {
   // Keep the live minimum-drag floor in step with the (possibly customised) widget
   // size, except while collapsed to the toolbar or in fullscreen, which set their
   // own deliberately smaller minimums.
+  let isFs = false;
   if (win && !isMinimized && !animating) {
     const cur = win.getBounds();
     const display = screen.getDisplayNearestPoint({ x: cur.x, y: cur.y });
     const wa = display.workArea;
-    const isFs = cur.x === wa.x && cur.y === wa.y && cur.width === wa.width && cur.height === wa.height;
+    isFs = cur.x === wa.x && cur.y === wa.y && cur.width === wa.width && cur.height === wa.height;
     if (!isFs) win.setMinimumSize(WIDGET_SIZE.width, WIDGET_SIZE.height);
   }
-  // Apply saved size to current mode on startup
-  if (win && !animating) {
+  // Apply saved size to current mode (skip while in fullscreen so we never snap out)
+  if (win && !animating && !isFs) {
     const target = isWidgetMode ? WIDGET_SIZE : FULL_SIZE;
     const bounds = win.getBounds();
     if (bounds.width !== target.width || bounds.height !== target.height) {
-      win.setBounds({ x: bounds.x, y: bounds.y, width: target.width, height: target.height }, true);
+      win.setBounds({ x: bounds.x, y: bounds.y, width: target.width, height: target.height }, false);
     }
   }
 });

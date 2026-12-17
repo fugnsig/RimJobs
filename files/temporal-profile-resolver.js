@@ -93,23 +93,34 @@ const TemporalProfileResolver = (() => {
     }
 
     // 5. Dimension confidence/completeness
-    var restConfidence = 'verified';
     var restCompleteness = normaliseCompleteness(restCoverage.completeness);
+    var restConfidence = restCompleteness === 'unknown' ? 'unknown' : 'verified';
     var restUnresolved = clone(restCoverage.unresolvedEvidence || []);
+
+    function frontierRef(operation) {
+      if (!operation) return { evidenceId: null, provenance: null };
+      if (operation.evidenceId || operation.provenance) return evidenceRef(operation);
+      return {
+        evidenceId: operation.operationId || operation.sourceFactKey || null,
+        provenance: Array.isArray(operation.evidence) && operation.evidence.length
+          ? clone(operation.evidence[0])
+          : { sourceKind: operation.provenanceClass || 'statOperation', statDefId: operation.statDefId || null },
+      };
+    }
 
     // Degrade based on stat evaluation state
     if (restFallRateFactor && restFallRateFactor.frontier) {
       restCompleteness = worstCompleteness(restCompleteness, 'partial');
       restConfidence = worstConfidence(restConfidence, 'unknown');
       if (restFallRateFactor.frontier.operation) {
-        restUnresolved.push(evidenceRef(restFallRateFactor.frontier.operation));
+        restUnresolved.push(frontierRef(restFallRateFactor.frontier.operation));
       }
     }
     if (restRateMultiplier && restRateMultiplier.frontier) {
       restCompleteness = worstCompleteness(restCompleteness, 'partial');
       restConfidence = worstConfidence(restConfidence, 'unknown');
       if (restRateMultiplier.frontier.operation) {
-        restUnresolved.push(evidenceRef(restRateMultiplier.frontier.operation));
+        restUnresolved.push(frontierRef(restRateMultiplier.frontier.operation));
       }
     }
 

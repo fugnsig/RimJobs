@@ -93,6 +93,7 @@ const tests = [
   './c7-temporal-parity.test.js',
   './c7-package-resolution.test.js',
   './c7-render-sharing.test.js',
+  './audit-hardening.test.js',
 ];
 
 (async () => {

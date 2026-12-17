@@ -101,7 +101,9 @@ const StructuralStatResolver = (() => {
       operations.push(normalisePawnOperation(source));
     }
     const familyFacts = evidence.sourceFamilyCompleteness || {};
+    const scenarioRandomizable = !definition.definition || definition.definition.scenarioRandomizable !== false;
     for (const [family, phase] of Object.entries(FAMILY_PHASES)) {
+      if (family === 'scenarioContext' && !scenarioRandomizable) continue;
       const state = completeForTarget(familyFacts[family], statDefId);
       if (state === 'complete') continue;
       operations.push(frontierMarker(family, phase, phases[phase], state,
@@ -125,6 +127,7 @@ const StructuralStatResolver = (() => {
     for (let index = 1; index < sorted.length; index++) {
       if (input > sorted[index].x) continue;
       const left = sorted[index - 1], right = sorted[index];
+      if (right.x === left.x) return right.y;
       const fraction = (input - left.x) / (right.x - left.x);
       return left.y + (right.y - left.y) * fraction;
     }

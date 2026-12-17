@@ -1084,9 +1084,10 @@ body.light-theme #filterTabs { background: rgba(0, 0, 0, 0.025); }
   background-color: var(--surface3);
   box-shadow: 0 0 8px var(--accent-glow);
 }
-/* Dropdowns: no accent glow/highlight when focused or opened (kept subtle). */
-select:focus, select.skill-input:focus { box-shadow: none; border-color: var(--border-med); background-color: rgba(255,255,255,0.04); }
-body.light-theme select:focus, body.light-theme select.skill-input:focus { box-shadow: none; border-color: var(--border-med); background-color: var(--surface2); }
+/* Dropdowns: subtle focus on pointer click, clear focus indicator for keyboard navigation (WCAG 2.4.7). */
+select:focus:not(:focus-visible), select.skill-input:focus:not(:focus-visible) { box-shadow: none; border-color: var(--border-med); background-color: rgba(255,255,255,0.04); }
+body.light-theme select:focus:not(:focus-visible), body.light-theme select.skill-input:focus:not(:focus-visible) { box-shadow: none; border-color: var(--border-med); background-color: var(--surface2); }
+select:focus-visible, select.skill-input:focus-visible { border-color: var(--accent); outline: 2px solid var(--border-focus); outline-offset: 1px; }
 .skill-input::placeholder { color: var(--text3); }
 select {
   -webkit-appearance: none;
@@ -1493,7 +1494,7 @@ span:hover > .trait-del-badge { display: inline-flex; }
   position: absolute;
   top: 1px;
   right: 2px;
-  color: var(--warn, var(--accent));
+  color: var(--warn-txt, var(--accent));
   font-size: 0.65em;
   line-height: 1;
   pointer-events: none;
@@ -1675,7 +1676,6 @@ body.light-theme.colour-blind-mode .prio-box.priority-scaled {
   user-select: none;
   touch-action: none;
   --tile-border: rgba(255,255,255,0.07);
-  will-change: transform;
   scrollbar-width: thin;
   scrollbar-color: transparent transparent;
 }
@@ -1685,24 +1685,6 @@ body.light-theme.colour-blind-mode .prio-box.priority-scaled {
 .blueprint-grid::-webkit-scrollbar-track { background: transparent; }
 .blueprint-grid::-webkit-scrollbar-thumb { background: transparent; border-radius: 2px; }
 .blueprint-grid:hover::-webkit-scrollbar-thumb { background: var(--border-bright); }
-.blueprint-grid-inner { display: grid; width: max-content; height: max-content; min-width: 100%; min-height: 100%; pointer-events: auto; position: relative; }
-.grid-tile { 
-  width: 100%; 
-  height: 100%; 
-  border-right: 1px solid var(--tile-border); 
-  border-bottom: 1px solid var(--tile-border); 
-  display: flex; 
-  align-items: center; 
-  justify-content: center; 
-  box-sizing: border-box; 
-  pointer-events: all; 
-  -webkit-user-drag: none; 
-}
-.grid-tile:hover { outline: 1px solid var(--accent); z-index: 5; }
-.guide-v     { border-right:  1px solid rgba(var(--accent-rgb), 0.22) !important; }
-.guide-h     { border-bottom: 1px solid rgba(var(--accent-rgb), 0.22) !important; }
-.guide-cross { border-right:  1px solid rgba(var(--accent-rgb), 0.45) !important; border-bottom: 1px solid rgba(var(--accent-rgb), 0.45) !important; }
-.draw-selection { position: absolute; border: 2px solid var(--accent); background: var(--accent-glow); pointer-events: none; z-index: 10; display: none; }
 
 /* -- BIOME BACKGROUNDS -- */
 .blueprint-grid.biome-temperate_forest    { background: #2a3d2a !important; }
@@ -1713,8 +1695,6 @@ body.light-theme.colour-blind-mode .prio-box.priority-scaled {
 .blueprint-grid.biome-tundra              { background: #252d30 !important; }
 .blueprint-grid.biome-ice_sheet           { background: #1e2833 !important; }
 .blueprint-grid.biome-sea_ice             { background: #1a2530 !important; }
-
-.blueprint-grid.hide-patterns .blueprint-grid-inner::after { display: none !important; }
 
 /* -- BLUEPRINT STUDIO LAYOUT -- */
 .blueprint-view-layout {

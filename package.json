@@ -1,10 +1,11 @@
 {
   "name": "rimjobs",
-  "version": "1.3.37",
+  "version": "1.3.38",
   "description": "RimJobs - RimWorld companion app",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
+    "test": "node test/run-tests.js",
     "verify:assets": "node scripts/verify-release-assets.js",
     "prebuild": "node scripts/verify-release-assets.js",
     "build": "electron-builder --win portable --config.compression=store",
@@ -31,9 +32,11 @@
     "files": [
       "main.js",
       "preload.js",
+      "preload-logo.js",
       "keyboard-hook.js",
       "logo-motion.js",
       "files/**/*",
+      "!files/c4-legacy-compatibility.js",
       "!files/.*",
       "!files/.*/**",
       "node_modules/koffi/**/*"

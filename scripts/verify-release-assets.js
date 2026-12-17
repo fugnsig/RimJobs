@@ -43,7 +43,7 @@ function collectAssets() {
   for (const m of css.matchAll(/url\(\s*['"]?([^'")]+)['"]?\s*\)/g)) {
     if (isLocal(m[1])) add('files/' + m[1].split(/[?#]/)[0], 'files/styles.css');
   }
-  for (const entry of ['main.js', 'preload.js']) {
+  for (const entry of ['main.js', 'preload.js', 'preload-logo.js']) {
     const text = read(entry);
     for (const m of text.matchAll(/path\.join\(__dirname((?:\s*,\s*'[^']+')+)\s*\)/g)) {
       const parts = [...m[1].matchAll(/'([^']+)'/g)].map(x => x[1]);
@@ -79,7 +79,7 @@ function packagedByBuilder(file, patterns) {
 // DevTools windows; those are only ever passed by hand on a test command line.
 const DEBUG_PATTERNS = /remote-debugging|--inspect|inspect-brk|user-data-dir|openDevTools|ELECTRON_RUN_AS_NODE|NODE_OPTIONS|appendSwitch\(/;
 function shippedSources() {
-  const out = ['main.js', 'preload.js', 'keyboard-hook.js', 'logo-motion.js'];
+  const out = ['main.js', 'preload.js', 'preload-logo.js', 'keyboard-hook.js', 'logo-motion.js'];
   for (const name of fs.readdirSync(path.join(ROOT, 'files'))) {
     if (/\.(?:js|html)$/.test(name)) out.push('files/' + name);
   }

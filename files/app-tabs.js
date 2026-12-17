@@ -146,7 +146,7 @@ Object.assign(App, {
             <div class="settings-label">Confirm pawn deletion</div>
             <div class="settings-desc">Show a confirmation dialog before removing a pawn.</div>
           </div>
-          <input type="checkbox" ${s.confirmPawnDel?'checked':''} onchange="App.state.settings.confirmPawnDel=this.checked">
+          <input type="checkbox" ${s.confirmPawnDel?'checked':''} onchange="App.state.settings.confirmPawnDel=this.checked; App.triggerAutoSave()">
         </div>
         <div class="settings-row" style="border-bottom:none; padding-bottom:0">
           <div>
@@ -168,28 +168,28 @@ Object.assign(App, {
             <div class="settings-label">Left-click raises priority</div>
             <div class="settings-desc">Left-click increases priority towards 1, right-click decreases.</div>
           </div>
-          <input type="checkbox" ${s.clickDirection==='left-to-high'?'checked':''} onchange="App.state.settings.clickDirection=this.checked?'left-to-high':'left-to-low'">
+          <input type="checkbox" ${s.clickDirection==='left-to-high'?'checked':''} onchange="App.state.settings.clickDirection=this.checked?'left-to-high':'left-to-low'; App.triggerAutoSave()">
         </div>
         <div class="settings-row">
           <div>
             <div class="settings-label">Invert mouse wheel</div>
             <div class="settings-desc">Reverse scroll direction when adjusting priorities with the wheel.</div>
           </div>
-          <input type="checkbox" ${s.invertWheel?'checked':''} onchange="App.state.settings.invertWheel=this.checked">
+          <input type="checkbox" ${s.invertWheel?'checked':''} onchange="App.state.settings.invertWheel=this.checked; App.triggerAutoSave()">
         </div>
         <div class="settings-row">
           <div>
             <div class="settings-label">Disable scroll wheel on priorities</div>
             <div class="settings-desc">Prevent mouse wheel from changing priority values. Click only.</div>
           </div>
-          <input type="checkbox" ${s.disableScrollWheel?'checked':''} onchange="App.state.settings.disableScrollWheel=this.checked">
+          <input type="checkbox" ${s.disableScrollWheel?'checked':''} onchange="App.state.settings.disableScrollWheel=this.checked; App.triggerAutoSave()">
         </div>
         <div class="settings-row" style="border-bottom:none; padding-bottom:0">
           <div>
             <div class="settings-label">Priority wrapping</div>
             <div class="settings-desc">Clicking past priority 1 wraps back to None instead of stopping.</div>
           </div>
-          <input type="checkbox" ${s.priorityWrap?'checked':''} onchange="App.state.settings.priorityWrap=this.checked">
+          <input type="checkbox" ${s.priorityWrap?'checked':''} onchange="App.state.settings.priorityWrap=this.checked; App.triggerAutoSave()">
         </div>
       </div>
 
@@ -200,42 +200,42 @@ Object.assign(App, {
             <div class="settings-label">Row highlighting</div>
             <div class="settings-desc">Highlight the full row when hovering a pawn in the priority table.</div>
           </div>
-          <input type="checkbox" ${s.rowHighlighting?'checked':''} onchange="App.state.settings.rowHighlighting=this.checked; App.renderTable()">
+          <input type="checkbox" ${s.rowHighlighting?'checked':''} onchange="App.state.settings.rowHighlighting=this.checked; App.renderTable(); App.triggerAutoSave()">
         </div>
         <div class="settings-row">
           <div>
             <div class="settings-label">Compact sidebar</div>
             <div class="settings-desc">Collapse pawn cards to show only names and work speed.</div>
           </div>
-          <input type="checkbox" ${s.compactSidebar?'checked':''} onchange="App.state.settings.compactSidebar=this.checked; App.renderSidebar()">
+          <input type="checkbox" ${s.compactSidebar?'checked':''} onchange="App.state.settings.compactSidebar=this.checked; App.renderSidebar(); App.triggerAutoSave()">
         </div>
         <div class="settings-row">
           <div>
             <div class="settings-label">Show resize label</div>
             <div class="settings-desc">Show a pixel-width label when dragging the sidebar or column resizer.</div>
           </div>
-          <input type="checkbox" ${s.showResizeLabel?'checked':''} onchange="App.state.settings.showResizeLabel=this.checked">
+          <input type="checkbox" ${s.showResizeLabel?'checked':''} onchange="App.state.settings.showResizeLabel=this.checked; App.triggerAutoSave()">
         </div>
         <div class="settings-row">
           <div>
             <div class="settings-label">Vertical job titles</div>
             <div class="settings-desc">Rotate job column headers vertically to save horizontal space.</div>
           </div>
-          <input type="checkbox" ${s.verticalTitles?'checked':''} onchange="App.state.settings.verticalTitles=this.checked; App.renderTable()">
+          <input type="checkbox" ${s.verticalTitles?'checked':''} onchange="App.state.settings.verticalTitles=this.checked; App.renderTable(); App.triggerAutoSave()">
         </div>
         <div class="settings-row">
           <div>
             <div class="settings-label">Show biome patterns</div>
             <div class="settings-desc">Render terrain textures on the blueprint canvas background.</div>
           </div>
-          <input type="checkbox" ${s.showBiomePatterns?'checked':''} onchange="App.state.settings.showBiomePatterns=this.checked; if(App.state.activeTab==='blue') App.renderBlueprint()">
+          <input type="checkbox" ${s.showBiomePatterns?'checked':''} onchange="App.state.settings.showBiomePatterns=this.checked; if(App.state.activeTab==='blue') App.renderBlueprint(); App.triggerAutoSave()">
         </div>
         <div class="settings-row">
           <div>
             <div class="settings-label">Raid estimate in toolbar</div>
             <div class="settings-desc">Show raid timing and point estimate when the window is collapsed.</div>
           </div>
-          <input type="checkbox" ${s.showRaidEstimate?'checked':''} onchange="App.state.settings.showRaidEstimate=this.checked; App.updateRaidToolbar()">
+          <input type="checkbox" ${s.showRaidEstimate?'checked':''} onchange="App.state.settings.showRaidEstimate=this.checked; App.updateRaidToolbar(); App.triggerAutoSave()">
         </div>
         <div class="settings-row">
           <div>
@@ -311,12 +311,12 @@ Object.assign(App, {
             ['work', 'Priorities'],
             ['sched', 'Shift Planner'],
             ['armoury', 'Armoury'],
-            ['apparel', 'Apparel'],
             ['blue', 'Blueprints'],
             ['notes', 'Journal'],
             ['dash', 'Skills Web'],
             ['ideo', 'Ideology'],
             ['relations', 'Relations'],
+            ['records', 'Records'],
             ['raid', 'Raids']
           ].map(([id, label]) => `
             <div class="settings-row" style="padding:6px 0; border:none">
@@ -366,7 +366,7 @@ Object.assign(App, {
           ${this.state.customJobs.map(j => `
             <div style="display:flex; justify-content:space-between; align-items:center; background:var(--surface2); padding:6px 10px; border-radius:var(--radius-sm); border:1px solid var(--border-med)">
               <div style="font-size:var(--f-sm); font-weight:700">${_escapeHtml(j.name)}${_modBadge(j)} <span style="font-size:var(--f-xs); color:var(--text3); font-weight:400">(${_escapeHtml(j.skill || 'none')})</span></div>
-              <button class="pawn-del" onclick="App.deleteCustomJob('${j.id}')">&times;</button>
+              <button class="pawn-del" data-job-id="${_escapeHtml(j.id)}" onclick="App.deleteCustomJob(this.dataset.jobId)">&times;</button>
             </div>
           `).join('')}
         </div>
@@ -380,7 +380,7 @@ Object.assign(App, {
           <button class="btn" onclick="App.exportJSON()">Export JSON</button>
           <button class="btn" onclick="App.importJSON()">Import JSON</button>
           <button class="btn" onclick="App.clearCaches()">Clear Cache</button>
-          <button class="btn btn-danger" style="grid-column: 1 / -1" onclick="App.showConfirm('Reset ALL data?','Reset','This will permanently wipe all pawns, blueprints, schedules, weapons, apparel, and settings.').then(()=>{localStorage.removeItem('rimjobs');location.reload()}).catch(()=>{})">Reset All</button>
+          <button class="btn btn-danger" style="grid-column: 1 / -1" onclick="App.showConfirm('Reset ALL data?','Reset','This will permanently wipe all pawns, blueprints, schedules, weapons, apparel, and settings.').then(async ()=>{try{localStorage.removeItem('rimjobs');localStorage.removeItem('rimjobs_backup');localStorage.removeItem('rimjobs_meta');}catch(_){}if(window.overlay&&window.overlay.clearAppState){try{await window.overlay.clearAppState();}catch(_){}}location.reload();}).catch(()=>{})">Reset All</button>
         </div>
         <div class="settings-desc" style="margin-top:8px">Save Local stores your data inside the app. Export JSON saves a file to your computer. Clear Cache flushes all internal render caches and forces a full rebuild.</div>
         <div class="settings-row" style="margin-top:12px">
@@ -400,7 +400,7 @@ Object.assign(App, {
             <div class="settings-label">Auto-save</div>
             <div class="settings-desc">Automatically save after 1.5 seconds of inactivity and on window close.</div>
           </div>
-          <input type="checkbox" ${s.autoSaveEnabled?'checked':''} onchange="App.state.settings.autoSaveEnabled=this.checked">
+          <input type="checkbox" ${s.autoSaveEnabled?'checked':''} onchange="App.state.settings.autoSaveEnabled=this.checked; App.saveData()">
         </div>
       </div>
 
@@ -425,7 +425,7 @@ Object.assign(App, {
       </div>
 
       <div style="margin-top:${isWidget ? '12px' : 'var(--gap-xl)'}; padding-top:${isWidget ? '8px' : 'var(--gap-lg)'}; border-top:1px solid var(--border); text-align:center; grid-column: 1 / -1">
-        <div id="appVersionDisplay" style="font-size:${isWidget ? '9px' : 'calc(var(--f-xs) * 0.85)'}; color:var(--text3); opacity:0.6">v${this._appVersion || '1.3.37'}</div>
+        <div id="appVersionDisplay" style="font-size:${isWidget ? '9px' : 'calc(var(--f-xs) * 0.85)'}; color:var(--text3); opacity:0.6">v${this._appVersion || '1.3.38'}</div>
       </div>
     `;
   },
@@ -554,7 +554,7 @@ Object.assign(App, {
                   style="font-size:${isWidget ? '10px' : 'var(--f-xs)'}; padding:4px 8px; border-left:3px solid ${_safeColor(m.color)}; opacity:${conflicted || disabled ? '0.4' : '1'}; ${conflicted ? 'text-decoration:line-through' : ''}"
                   data-ideo-meme="${_escapeHtml(m.id)}" aria-pressed="${active}"
                   title="${_escapeHtml((m.description || '') + (m.impact ? '\nImpact: '+m.impact : '') + (m.dlc ? '\nRequires: '+m.dlc+' DLC' : '') + (conflicted ? '\n! CONFLICTS with selected meme' : '') + (m.specialists && m.specialists.length ? '\nUnlocks: '+m.specialists.join(', ')+' specialist' : '') + (m.agreeingTraits && m.agreeingTraits.length ? '\nAgreeing traits: '+m.agreeingTraits.join(', ') : '') + (m.conflictingTraits && m.conflictingTraits.length ? '\nConflicting traits: '+m.conflictingTraits.join(', ') : ''))}"
-                  ${conflicted || disabled ? 'disabled' : ''}>${_escapeHtml(m.label)}${m.dlc ? ' <span style="font-size:calc(9px * var(--font-scale)); opacity:0.6">'+m.dlc+'</span>' : ''}${m.modSource ? ' <span style="font-size:calc(9px * var(--font-scale)); opacity:0.5">Mod</span>' : ''}</button>`;
+                  ${conflicted || disabled ? 'disabled' : ''}>${_escapeHtml(m.label)}${m.dlc ? ' <span style="font-size:calc(9px * var(--font-scale)); opacity:0.6">'+_escapeHtml(m.dlc)+'</span>' : ''}${m.modSource ? ' <span style="font-size:calc(9px * var(--font-scale)); opacity:0.5">Mod</span>' : ''}</button>`;
               };
               return `
                 <div style="font-size:calc(10px * var(--font-scale)); color:var(--text3); text-transform:uppercase; font-weight:700; letter-spacing:0.05em; margin-bottom:5px">Structure, pick one</div>
@@ -633,7 +633,7 @@ Object.assign(App, {
                 <div style="background:var(--surface2); padding:10px 12px; border-radius:8px; border-left:3px solid var(--accent)">
                   <div style="font-weight:700; font-size:var(--f-sm); color:var(--text); margin-bottom:4px">${_escapeHtml(s.label)}</div>
                   <div style="font-size:var(--f-xs); color:var(--text3); line-height:1.4">${_escapeHtml(s.description)}</div>
-                  <div style="font-size:calc(9px * var(--font-scale)); color:var(--text3); margin-top:4px; opacity:0.7">From: ${s.memes.filter(m => ideo.memes.includes(m)).map(m => { const md = IDEO_MEMES.find(x=>x.id===m); return md ? md.label : m; }).join(', ')}</div>
+                  <div style="font-size:calc(9px * var(--font-scale)); color:var(--text3); margin-top:4px; opacity:0.7">From: ${s.memes.filter(m => ideo.memes.includes(m)).map(m => { const md = IDEO_MEMES.find(x=>x.id===m); return _escapeHtml(md ? md.label : m); }).join(', ')}</div>
                 </div>
               `).join('')}
             </div>
@@ -669,7 +669,7 @@ Object.assign(App, {
                   <div style="font-size:var(--f-xs); color:var(--text3); text-transform:uppercase">${_escapeHtml(p.category)}</div>
                 </div>
                 ${forcedValue ? `
-                  <div class="skill-input" style="width:100%; font-size:var(--f-xs); padding:5px 8px; opacity:0.7; cursor:not-allowed">${selectedOpt ? _escapeHtml(selectedOpt.label) : forcedValue} (locked)</div>
+                  <div class="skill-input" style="width:100%; font-size:var(--f-xs); padding:5px 8px; opacity:0.7; cursor:not-allowed">${selectedOpt ? _escapeHtml(selectedOpt.label) : _escapeHtml(forcedValue)} (locked)</div>
                   <div style="font-size:calc(9px * var(--font-scale)); color:var(--accent); margin-top:4px">Forced by ${_escapeHtml(forcedByMeme)}</div>
                 ` : `
                   <select class="skill-input" aria-label="${_escapeHtml(p.label)}" style="width:100%; font-size:var(--f-xs)" onchange="App.setIdeoPrecept('${p.id}', this.value)">
@@ -928,11 +928,23 @@ Object.assign(App, {
     }
   },
 
+  _openExternalLink(url) {
+    if (typeof url !== 'string' || !/^https:\/\//i.test(url)) return false;
+    if (window.overlay && typeof window.overlay.openExternal === 'function') {
+      window.overlay.openExternal(url);
+      return false;
+    }
+    return true;
+  },
+
   // -- HELP TAB --
   renderLegal() {
     const c = document.getElementById('view-legal');
     if (!c) return;
-    const v = this._appVersion || '1.3.37';
+    const v = this._appVersion || '1.3.38';
+    const profileUrl = _escapeHtml(this._githubProfile || 'https://github.com/fugnsig');
+    const issuesUrl = 'https://github.com/fugnsig/RimJobs/issues';
+    const extAttrs = 'target="_blank" rel="noopener noreferrer" onclick="return App._openExternalLink(this.href)"';
     c.innerHTML = `
       <div style="max-width:720px; margin:0 auto; padding:var(--gap-lg)">
         <div class="view-header" style="margin-bottom:var(--gap-lg)">
@@ -960,17 +972,33 @@ Object.assign(App, {
         </div>
 
         <div class="settings-card" style="margin-bottom:var(--gap-lg)">
+          <div class="section-title section-title--sm">Licence &amp; Open Source</div>
+          <p style="font-size:var(--f-sm); color:var(--text2); line-height:1.7; margin:8px 0 0">
+            RimJobs is free, open-source software released under the <strong>MIT Licence</strong> (Copyright &copy; 2026 Brodie Zotti).
+            You are free to use, copy, modify, merge, publish, and distribute it under the terms of the MIT Licence bundled with the repository.
+          </p>
+          <p style="font-size:var(--f-sm); color:var(--text2); line-height:1.7; margin:8px 0 0">
+            The packaged desktop application bundles the following third-party open-source components:
+          </p>
+          <ul style="font-size:var(--f-sm); color:var(--text2); line-height:1.8; margin:6px 0 0; padding-left:20px">
+            <li><strong>Electron</strong> (MIT Licence) and <strong>Chromium</strong> (BSD-3-Clause Licence)</li>
+            <li><strong>Koffi</strong> (MIT Licence) - native Windows FFI bindings</li>
+            <li><strong>OpenDyslexic</strong> (SIL Open Font License 1.1, copyright &copy; 2019 Abbie Gonzalez; OpenDyslexic is a Reserved Font Name; full licence bundled in the font folder)</li>
+          </ul>
+        </div>
+
+        <div class="settings-card" style="margin-bottom:var(--gap-lg)">
           <div class="section-title section-title--sm">Acknowledgements</div>
           <p style="font-size:var(--f-sm); color:var(--text2); line-height:1.7; margin:8px 0 0">
-            Game data is sourced from RimWorld's game files and the <a href="https://rimworldwiki.com" onclick="window.overlay.openExternal('https://rimworldwiki.com'); return false;" style="color:var(--accent); text-decoration:none; font-weight:600">RimWorld Wiki</a>.
+            Game data is sourced from RimWorld's game files and the <a href="https://rimworldwiki.com" ${extAttrs} style="color:var(--accent); text-decoration:none; font-weight:600">RimWorld Wiki</a>.
           </p>
           <p style="font-size:var(--f-sm); color:var(--text2); line-height:1.7; margin:8px 0 0">
             RimJobs's game-accurate combat, armour and raid maths were verified against RimWorld's
-            decompiled source using <a href="https://github.com/kearril/RimSearcher" onclick="window.overlay.openExternal('https://github.com/kearril/RimSearcher'); return false;" style="color:var(--accent); text-decoration:none; font-weight:700">RimSearcher</a>
+            decompiled source using <a href="https://github.com/kearril/RimSearcher" ${extAttrs} style="color:var(--accent); text-decoration:none; font-weight:700">RimSearcher</a>
             by kearril (MIT), an MCP server for fast searching of RimWorld source code.
           </p>
           <p style="font-size:var(--f-sm); color:var(--text2); line-height:1.7; margin:8px 0 0">
-            Blueprint sharing is an offline take on the in-game <a href="https://steamcommunity.com/sharedfiles/filedetails/?id=708455313" onclick="window.overlay.openExternal('https://steamcommunity.com/sharedfiles/filedetails/?id=708455313'); return false;" style="color:var(--accent); text-decoration:none; font-weight:600">Blueprints</a> mod by <a href="https://steamcommunity.com/id/FluffyMods" onclick="window.overlay.openExternal('https://steamcommunity.com/id/FluffyMods'); return false;" style="color:var(--accent); text-decoration:none; font-weight:700">Fluffy</a>, whose work inspired the feature. RimJobs is not affiliated with or endorsed by Fluffy or kearril.
+            Blueprint sharing is an offline take on the in-game <a href="https://steamcommunity.com/sharedfiles/filedetails/?id=708455313" ${extAttrs} style="color:var(--accent); text-decoration:none; font-weight:600">Blueprints</a> mod by <a href="https://steamcommunity.com/id/FluffyMods" ${extAttrs} style="color:var(--accent); text-decoration:none; font-weight:700">Fluffy</a>, whose work inspired the feature. RimJobs is not affiliated with or endorsed by Fluffy or kearril.
           </p>
           <p style="font-size:var(--f-sm); color:var(--text2); line-height:1.7; margin:8px 0 0">
             The optional OpenDyslexic typeface is copyright &copy; 2019 Abbie Gonzalez and is distributed under the SIL Open Font License 1.1. OpenDyslexic is a Reserved Font Name. The full licence is bundled with the font files.
@@ -978,11 +1006,11 @@ Object.assign(App, {
         </div>
 
         <div class="settings-card" style="margin-bottom:var(--gap-lg)">
-          <div class="section-title section-title--sm">Trademarks & Intellectual Property</div>
+          <div class="section-title section-title--sm">Trademarks &amp; Intellectual Property</div>
           <p style="font-size:var(--f-sm); color:var(--text2); line-height:1.7; margin:8px 0 0">
             <strong>RimWorld</strong> is a registered trademark of Ludeon Studios. All RimWorld game content,
             including but not limited to game mechanics, names, descriptions, artwork, and assets,
-            are the intellectual property of Ludeon Studios and their respective owners.
+            is the intellectual property of Ludeon Studios and their respective owners.
           </p>
           <p style="font-size:var(--f-sm); color:var(--text2); line-height:1.7; margin:8px 0 0">
             This application reads data from locally installed game files and save files solely for the purpose
@@ -1010,19 +1038,21 @@ Object.assign(App, {
         </div>
 
         <div class="settings-card" style="margin-bottom:var(--gap-lg)">
-          <div class="section-title section-title--sm">Data & Privacy</div>
+          <div class="section-title section-title--sm">Data &amp; Privacy</div>
           <p style="font-size:var(--f-sm); color:var(--text2); line-height:1.7; margin:8px 0 0">
-            RimJobs operates entirely offline. It does <strong>not</strong> collect, transmit, store, or share
-            any personal data, telemetry, analytics, or usage information. All data stays on your machine.
+            RimJobs operates entirely offline and actively blocks external network requests (<code>http</code>, <code>https</code>, <code>ws</code>, <code>wss</code>) inside the desktop app. It does <strong>not</strong> collect, transmit, store, or share
+            any personal data, telemetry, analytics, or usage information. All data stays on your machine; external <code>https://</code> links only open in your default browser when you click them.
           </p>
           <p style="font-size:var(--f-sm); color:var(--text2); line-height:1.7; margin:8px 0 0">
-            The application accesses the following local data:
+            The application accesses the following local resources:
           </p>
           <ul style="font-size:var(--f-sm); color:var(--text2); line-height:1.8; margin:6px 0 0; padding-left:20px">
-            <li>RimWorld save files (.rws) for pawn and colony data import</li>
-            <li>RimWorld installation directory for game definition XML files (traits, xenotypes, storytellers, etc.)</li>
-            <li>Steam Workshop folder for mod detection and label resolution</li>
-            <li>Local application data folder for storing your RimJobs settings and preferences</li>
+            <li>RimWorld save files (<code>.rws</code>) for colonist import and exporting new edited copies (originals are never overwritten)</li>
+            <li>RimWorld Blueprints folder (<code>.xml</code>) when importing or exporting Blueprints-mod layouts</li>
+            <li>RimWorld installation directory and Steam Workshop folder (read-only) for game/mod XML definitions and label resolution</li>
+            <li>Local clipboard for copy/paste and Share/Import Pawns</li>
+            <li>Windows low-level keyboard hook (<code>WH_KEYBOARD_LL</code>, requiring administrator elevation) used solely for the <code>F12</code> overlay toggle and typing into active overlay text/number fields - keystrokes are never logged or transmitted</li>
+            <li>Local application data folder (<code>%APPDATA%\RimJobs\</code>) for colony state, rotated backups, mod scan cache, and redacted crash diagnostics (<code>crash-report.ndjson</code>)</li>
           </ul>
         </div>
 
@@ -1036,22 +1066,23 @@ Object.assign(App, {
         </div>
 
         <div class="settings-card" style="margin-bottom:var(--gap-lg)">
-          <div class="section-title section-title--sm">Takedown & Contact</div>
+          <div class="section-title section-title--sm">Takedown &amp; Contact</div>
           <p style="font-size:var(--f-sm); color:var(--text2); line-height:1.7; margin:8px 0 0">
             If you are a rights holder and believe this application infringes on your intellectual property,
-            please contact <a href="${this._githubProfile}" onclick="window.overlay.openExternal('${this._githubProfile}'); return false;" style="color:var(--accent); text-decoration:none; font-weight:700">me</a> and the content will be promptly reviewed and addressed.
+            please open an issue on the <a href="${issuesUrl}" ${extAttrs} style="color:var(--accent); text-decoration:none; font-weight:700">RimJobs GitHub Issues page</a>
+            (or contact me via my <a href="${profileUrl}" ${extAttrs} style="color:var(--accent); text-decoration:none; font-weight:700">GitHub profile</a>) and the content will be promptly reviewed and addressed.
           </p>
         </div>
 
         <div style="text-align:center; padding:var(--gap-lg) 0; color:var(--text3); font-size:var(--f-xs); line-height:1.8">
           <div style="margin-bottom:6px">
-            Created by <a href="https://github.com/fugnsig" onclick="window.overlay.openExternal('https://github.com/fugnsig'); return false;" style="color:var(--accent); text-decoration:none; font-weight:700">Brodie Zotti</a>
+            Created by <a href="https://github.com/fugnsig" ${extAttrs} style="color:var(--accent); text-decoration:none; font-weight:700">Brodie Zotti</a>
           </div>
           <div style="margin-bottom:10px">
-            <a href="https://ko-fi.com/rimjobs" onclick="window.overlay.openExternal('https://ko-fi.com/rimjobs'); return false;"
+            <a href="https://ko-fi.com/rimjobs" ${extAttrs}
                style="display:inline-flex; align-items:center; gap:6px; padding:6px 14px; border-radius:999px; background:var(--accent); color:#1a1a1a; text-decoration:none; font-weight:800; font-size:var(--f-xs)">&#9829; Support RimJobs on Ko-fi</a>
           </div>
-          <div>&copy; 2026 Brodie Zotti. All rights reserved.</div>
+          <div>&copy; 2026 Brodie Zotti &middot; Released under the MIT Licence.</div>
         </div>
       </div>
     `;
@@ -1145,7 +1176,7 @@ Object.assign(App, {
             Design 24-hour work/sleep schedules for each colonist. Pawn nicknames are editable inline. Select a shift type from the legend, then drag-paint across cells to apply it.
             <div style="margin-top:4px; padding-left:12px; border-left:2px solid var(--accent-glow)">
               • <strong>Drag Paint:</strong> Select a type in the legend, then click and drag across the schedule bar to paint hours.<br>
-              • <strong>Optimise:</strong> Generates pawn-aware schedules around your priorities table (it reads priorities for workload and critical cover but never changes them). Accounts for Night Owl (sleeps through the 11h-18h mood-loss window, awake for the 23h-6h bonus), UV sensitivity (sleeps through daylight unless Undergrounder), Quick Sleeper (6h sleep), Low Sleep gene (3h sleep), Sleepless gene and Body Mastery (no sleep), children (no work blocks, extra play; babies free-scheduled), psycasters (dedicated Meditate block), Depressive/Neurotic traits (extra joy), Ascetic (less joy needed), and break threshold risk. Pawns with heavier workloads (more P1 jobs) get more work hours. Critical-job specialists (doctor, cook) are scheduled first for round-the-clock cover, and a gap-repair pass fills any remaining zero-coverage hours.<br>
+              • <strong>Optimise:</strong> Generates pawn-aware schedules around your priorities table (it reads priorities for workload and critical cover but never changes them). Accounts for Night Owl (sleeps through the 11h-18h mood-loss window, awake for the 23h-6h bonus), UV sensitivity (sleeps through daylight; Undergrounder adjusts mood preferences, not UV sensitivity), Photosynthesis (favours daylight when it does not conflict with night penalties), Quick Sleeper (6h sleep), Low Sleep gene (3h sleep), Sleepy and Very Sleepy genes, Sleepless gene and Body Mastery (no sleep), downed pawns and babies (free-scheduled), young children under 7 (no work blocks, extra play) and older children 7-12 (short work block), psycasters (dedicated Meditate block), Depressive/Neurotic traits (extra joy), Ascetic (less joy needed), and break threshold risk. Total scheduled sleep, recreation, and meditation hours are capped within 24 hours. Pawns with heavier workloads (more P1 jobs) get more work hours. Critical-job specialists (doctor, cook) are scheduled first for round-the-clock cover, a gap-repair pass fills remaining zero-coverage hours, and a final pass aligns shared sleep for partners (Spouse, Fiance, Lover) where coverage permits.<br>
               • <strong>Custom Types:</strong> Rename shift types and change their colours directly in the legend.
             </div>
             <div style="margin-top:6px"><strong style="color:var(--accent)">Active Row:</strong> The <strong>Active</strong> row at the bottom shows how many colonists are awake (not sleeping) at each hour. Higher numbers mean more coverage. Use this to spot gaps where too few pawns are working, then adjust schedules or use Optimise to balance the load.</div></div>
@@ -1155,9 +1186,9 @@ Object.assign(App, {
             <div style="margin-top:4px; padding-left:12px; border-left:2px solid var(--accent-glow)">
               • <strong>Weapons:</strong> List your ranged and melee weapons with effective DPS at point-blank/short/medium/long range and armour penetration. <strong>Direct Comparison</strong> pits two weapons side-by-side at any quality tier with pros/cons and a TL;DR verdict.<br>
               • <strong>Threat Presets:</strong> Direct Comparison simulates effective DPS against Unarmoured, Flak, Centipede, Marine, and Cataphract targets. Custom sharp and blunt armour values are also available.<br>
-              • <strong>Quality Modifiers:</strong> Accuracy scales at every tier (Awful ×0.8 → Legendary ×1.5). Ranged damage &amp; AP drop at Awful (×0.9) and rise from Masterwork (×1.25) to Legendary (×1.5). Melee damage scales at every tier (Awful ×0.8 → Legendary ×1.65).<br>
+              • <strong>Quality &amp; Material Modifiers:</strong> Accuracy scales at every tier (Awful ×0.8 → Legendary ×1.5). Ranged damage &amp; AP drop at Awful (×0.9) and rise from Masterwork (×1.25) to Legendary (×1.5). Melee damage scales at every tier (Awful ×0.8 → Legendary ×1.65) and melee AP scales with stuff material. Shield belt max energy and recharge rate also scale with quality.<br>
               • <strong>Scan Mods:</strong> Pulls weapons/apparel from your installed mods. It's a best-effort XML reader - accurate for vanilla-style mods, approximate for stuff-based items, and not reliable for Combat Extended or C#-driven stats (which it can't read). Fix anything off via the item editor.<br>
-              • <strong>Comparison:</strong> Build a full kit - a weapon plus 11 apparel slots laid out by layer × body region (Head, Eyes, Torso and Legs each in Skin/Mid/Outer, Hands, Feet, and one Belt), matching RimWorld's single utility slot. Multi-coverage items (a duster, power armour, or full helmet) fill every relevant slot. Compare two kits (A vs B) for protection on a selected body region, insulation, mass, move speed and weapon DPS. <strong>Seed from a pawn</strong> auto-fills a kit from an imported colonist's actual gear; <strong>Scan Equipment Mods</strong> loads modded weapons + armour so they are selectable; hover any filled slot for that item's stats; <strong>Save</strong> presets and <strong>Clear</strong> to empty. When a loadout is seeded from a pawn, hovering the weapon also shows <em>effective DPS in that pawn's hands</em>, weapon accuracy multiplied by the pawn's per-cell shooting accuracy at 3/12/25/40 cells, using the game's exact ShootingAccuracyPawn curve (assumes healthy sight and daylight, ignores cover and weather).
+              • <strong>Comparison:</strong> Build a full kit - a weapon plus 11 apparel slots laid out by layer × body region (Head, Eyes, Torso and Legs each in Skin/Mid/Outer, Hands, Feet, and one Belt), matching RimWorld's single utility slot. Multi-coverage items (a duster, power armour, or full helmet) fill every relevant slot. Compare two kits (A vs B) for protection on a selected body region (resolving each item's material and quality multipliers), insulation, mass, move speed penalties and weapon DPS. <strong>Seed from a pawn</strong> auto-fills a kit from an imported colonist's actual gear; <strong>Scan Equipment Mods</strong> loads modded weapons + armour so they are selectable; hover any filled slot for that item's stats; <strong>Save</strong> presets and <strong>Clear</strong> to empty. When a loadout is seeded from a pawn, hovering the weapon also shows <em>effective DPS in that pawn's hands</em>, weapon accuracy multiplied by the pawn's per-cell shooting accuracy at 3/12/25/40 cells, using the game's exact ShootingAccuracyPawn curve (assumes healthy sight and daylight, ignores cover and weather).
             </div>
             <details style="margin-top:8px; border:1px solid var(--border); border-radius:8px; padding:0; overflow:hidden">
               <summary style="cursor:pointer; padding:8px 12px; font-size:var(--f-xs); font-weight:700; color:var(--accent); background:var(--surface2); user-select:none">Show formulas</summary>
@@ -1184,9 +1215,9 @@ Object.assign(App, {
             <div style="margin-top:4px; padding-left:12px; border-left:2px solid var(--accent-glow)">
               • <strong>In-Game Date:</strong> Enter your current Quadrum, Day (1-15), and Year. The calendar follows RimWorld's 4 quadrums × 15 days = 60 days/year system starting in 5500.<br>
               • <strong>Colony Wealth:</strong> Auto-filled when you import a save (read straight from its wealth history - the same numbers as the in-game History tab), or enter item/building/creature wealth by hand. Toggle "Use Total" for a single combined value. Building wealth is halved by the game's formula.<br>
-              • <strong>Storyteller:</strong> Cassandra (4-6 day window), Randy (2-12 days, ×0.5-1.5 random factor), Phoebe (8-16 days). Add custom storytellers with configurable raid windows and optional random factor.<br>
-              • <strong>Raid Window:</strong> Shows the earliest and latest dates the next raid can arrive based on your storyteller's timing.<br>
-              • <strong>Adapt Days:</strong> Time since last raid minus time since colony loss, clamped to −60 to 100. Positive values increase threat, negative reduce it.<br>
+              • <strong>Storyteller:</strong> Cassandra Classic, Randy Random (applies a ×0.5-1.5 random multiplier, clamped to 35-10,000), and Phoebe Chillax. Add custom storytellers with configurable timing labels and optional random factor.<br>
+              • <strong>Raid Timing:</strong> Storyteller cycles and non-raid incidents prevent a reliable next-raid date, so timing is shown as uncertain (or Disabled on difficulties where big threats are off). Recording a raid tracks days elapsed since that raid without inventing a safe window.<br>
+              • <strong>Adapt Days:</strong> Time since last raid minus time since colony loss, clamped to -60 to 100 and weighted by difficulty. Positive values increase threat, negative reduce it. Clearing Adapt Days marks the estimate as Unknown until a fresh save import or manual entry.<br>
               • <strong>Point Breakdown:</strong> See Wealth, Pawn, Threat Scale, Starting Factor, and Adapt Factor contributions individually.
             </div>
             <details style="margin-top:8px; border:1px solid var(--border); border-radius:8px; padding:0; overflow:hidden">
@@ -1199,7 +1230,7 @@ Object.assign(App, {
                 <strong style="color:var(--text2)">Raid Points</strong><br>
                 = (WealthPoints + PawnPoints) × ThreatScale × StartingFactor × AdaptFactor<br>
                 Clamped to 35 - 10,000<br>
-                Randy applies a random ×0.5 - 1.5 after the cap<br><br>
+                Randy's random ×0.5 - 1.5 range is also clamped to 35 - 10,000<br><br>
                 <strong style="color:var(--text2)">Key Curves (interpolated)</strong><br>
                 WealthPoints: 0→0, 14k→0, 400k→2400, 700k→3600, 1M→4200<br>
                 PawnPtsEach: 0→15, 10k→15, 400k→140, 1M→200<br>
@@ -1243,14 +1274,14 @@ Object.assign(App, {
               • <strong>Keyboard access:</strong> Focus the grid and use the arrow keys to select a tile. Space or Enter uses the active tool, Delete erases, and Escape cancels placement.<br>
               • <strong>Zoom:</strong> Use the zoom slider (50%-200%) to zoom in/out. The canvas scrolls when zoomed in.<br>
               • <strong>Materials &amp; Objects:</strong> Select from colour swatches. Use the + button to add custom materials or objects, and override any building's colour or shape from its swatch.<br>
-              • <strong>Backgrounds:</strong> Pick a biome background colour (displayed with actual biome colours) or create custom ones.<br>
+              • <strong>Backgrounds:</strong> Pick a biome background colour (displayed with actual biome colours) or create custom ones. Toggle <strong>Show biome patterns</strong> in Settings to render subtle terrain grain over active biome backgrounds.<br>
               • <strong>Room Tags:</strong> Label rooms (Bedroom, Kitchen, etc.) directly on the canvas.<br>
               • <strong>Stamps:</strong> Select a region to save as a reusable stamp. Floors, wires, furniture grouping, and facing are retained. Place it anywhere on the grid for repeated patterns such as barracks and killboxes. Stamps and cuts snap to the thicker 11-tile gridlines by default; the <strong>Snap to thick gridlines</strong> toggle turns that off so you can place freely, tile by tile.<br>
               • <strong>Bill of Materials:</strong> A live cost tally of every placed building, updated as you draw.<br>
-              • <strong>Library &amp; Export:</strong> Save layouts as prefabs, copy or import the grid as JSON, export the canvas as a PNG or JPG image, or <strong>Export Game .xml</strong>, a file the in-game Blueprints mod can load directly (vanilla items only). Grid JSON does not include custom swatch definitions, room tags, or the biome background.<br>
+              • <strong>Library &amp; Export:</strong> Save layouts as prefabs, copy or import the grid as JSON, export the canvas as a PNG or JPG image, or <strong>Export Game .xml</strong>, a file the in-game Blueprints mod can load directly (vanilla items only). XML export preserves all four facings (North, East, South, West) and keeps adjacent furniture instances separate. Grid JSON does not include custom swatch definitions, room tags, or the biome background.<br>
               • <strong>Import RimWorld Blueprints:</strong> Load a Blueprints-mod <code>.xml</code> export up to 16 MB. Multi-cell furniture is placed on its true cells for every facing, matching the game's occupied-rectangle maths, and the importer reads modded tile sizes from your installed mods. Layouts are bounded to 512 by 512 tiles to protect renderer memory.<br>
               • <strong>Furniture rendering:</strong> A multi-cell piece such as a bed or table is outlined as one linked unit rather than separate squares, and shows a single facing arrow (toggleable); hovering highlights the whole object. Overlapping furniture is blocked unless <strong>Force Replace</strong> is enabled, in which case the complete old object is removed before placement.<br>
-              • <strong>Undo/Redo:</strong> Up to 200 Blueprint actions, including layout replacement, can be undone with Ctrl+Z and restored with Ctrl+Y while the Blueprint tab is active.
+              • <strong>Undo/Redo:</strong> Up to 200 Blueprint actions (within a bounded memory budget for very large maps), including layout replacement, can be undone with Ctrl+Z and restored with Ctrl+Y while the Blueprint tab is active.
             </div></div>
 
             <div><strong style="color:var(--text)">Journal</strong><br>
@@ -1287,10 +1318,10 @@ Object.assign(App, {
             <div style="margin-top:4px; padding-left:12px; border-left:2px solid var(--accent-glow)">
               • <strong>Graph Controls:</strong> Drag nodes to reposition, scroll to zoom, double-click to pin a node in place. Click a node to select it and see its details in the Social Intel panel.<br>
               • <strong>Social Intel Panel:</strong> A floating, draggable drawer with collapsible sections. Drag the header bar to reposition it anywhere over the canvas. Click the reset button to snap it back to its default position.<br>
-              • <strong>Romance Compatibility:</strong> Estimates romantic potential between all pawn pairs based on sexuality genes (Biotech DLC), age gap preference, beauty, and family relation blocking. Mirrors RimWorld's SecondaryLovinChanceFactor.<br>
-              • <strong>Fight Risk:</strong> Estimates social fight chance from base interaction odds, opinion modifiers (scales up to 4x at -100 opinion), and trait multipliers (Brawler 4x, Bloodlust 2x, Abrasive 2x, Kind near-zero).<br>
-              • <strong>Estimated Opinions:</strong> When a pawn is selected, shows estimated opinion toward every other colonist based on relation offsets and trait-based situational effects (beauty, annoying voice, creepy breathing, etc.).<br>
-              • <strong>Manual Relations:</strong> Click "+ Add Relation" to manually define a relationship between any two pawns. Manual relations appear on the graph but do not modify your save file.<br>
+              • <strong>Romance Compatibility:</strong> Estimates romantic potential between living pawn pairs based on sexuality genes (Biotech DLC), age gap preference, symmetric beauty scaling, and family relation blocking. Includes manual relations and mirrors RimWorld's SecondaryLovinChanceFactor.<br>
+              • <strong>Fight Risk:</strong> Estimates social fight chance between living colonists from base interaction odds, opinion modifiers (scales up to 4x at -100 opinion), and trait multipliers (Brawler 4x, Bloodlust 2x, Abrasive 2x, Kind near-zero).<br>
+              • <strong>Estimated Opinions:</strong> When a pawn is selected, shows estimated opinion toward every other living colonist based on imported and manual relation offsets plus trait-based situational effects (beauty, annoying voice, creepy breathing, etc.).<br>
+              • <strong>Manual Relations:</strong> Click "+ Add Relation" to manually define a relationship between any two pawns. Manual relations appear on the graph and factor into opinion and romance estimates, but do not modify your save file.<br>
               • <strong>Off-map Relatives:</strong> Relatives who live elsewhere on the world (other settlements, caravans, exiled colonists) appear as smaller, hollow, dashed "ghost" nodes with dashed relation lines and a role label (Mother, Father, etc.). They show up automatically when a colonist references them. The legend marks them as <em>Off-map</em>. You can promote any of them into full pawn cards during save import (see below).<br>
               • <strong>Save Import:</strong> Relations are automatically extracted from .rws save files. Each pawn's directRelations block is parsed for Spouse, Lover, Parent, Child, Sibling, and all other vanilla relation types.
             </div></div>
@@ -1307,7 +1338,7 @@ Object.assign(App, {
             Found in the Priorities tab. Click <strong>Work Planner</strong> to analyse your colony's current job assignments and flag problems:
             <div style="margin-top:4px; padding-left:12px; border-left:2px solid var(--accent-glow)">
               • <strong>Critical Gaps:</strong> Jobs with no capable pawn assigned at all.<br>
-              • <strong>Warnings:</strong> Important jobs with no Priority-1 assignee, or the assigned pawn's skill is below 4.<br>
+              • <strong>Warnings:</strong> In Manual mode, flags important jobs with no Priority-1 assignee, or where the assigned pawn's skill is below 4. In Simple (on/off) mode, numeric Priority-1 warnings are omitted.<br>
               • <strong>Single Points of Failure:</strong> Critical jobs where only one pawn is assigned. One injury could cripple a workflow.<br>
               • <strong>Recommendations:</strong> Suggests pawns that would be a good fit for understaffed jobs based on skill and passion scores. One-click apply for individual suggestions or apply all at once.
               • <strong>Focused Recommendations:</strong> When Colony Focus is active, suitable focus recommendations are labelled with the focus name and strength. Hard eligibility and sole-worker protection still apply.
@@ -1325,7 +1356,7 @@ Object.assign(App, {
               • <strong>Auto-Create:</strong> Unknown xenotypes, traits, and backstories from modded saves are automatically added as custom entries so nothing is lost.<br>
               • <strong>Health Import:</strong> Pawn health conditions (missing parts, prosthetics, implants, injuries, chronic conditions) are imported and displayed as colour-coded chips. Body part indices from the save are resolved to readable names (e.g. index 17 → "right eye").<br>
               • <strong>Mod Label Resolution:</strong> On first import, RimJobs scans your RimWorld install (Data, Mods, and Steam Workshop folders) to build a defName-to-label map. This translates internal IDs like <code>EPIA_TacticalBionicEye</code> into human-readable names. The scan is cached for the session and the install path is remembered.<br>
-              • <strong>Refresh Save:</strong> After importing, a circular refresh button appears next to Import Game Save. Save your game in RimWorld, then click refresh to re-read and re-parse updated skills, names, order, ideology roles, new injuries, recruited pawns, and other changes without re-picking the file. Existing pawns are matched by their save ID and updated in-place. New pawns are added, missing pawns trigger a remove-or-keep prompt, and roles explicitly changed in RimJobs, custom traits, and mood presets are preserved.
+              • <strong>Refresh Save:</strong> After importing, a circular refresh button appears next to Import Game Save. Save your game in RimWorld, then click refresh to re-read and re-parse updated skills, names, order, xenotypes, traits, health, equipped gear, relations, ideology roles, recruited pawns, and save metadata without re-picking the file. Existing pawns are matched by their save ID and updated in-place (pending save-edit queues are cleared so refreshed data stays consistent). New pawns are added, missing pawns trigger a remove-or-keep prompt, and roles explicitly changed in RimJobs, custom traits, and mood presets are preserved.
             </div></div>
 
             <div><strong style="color:var(--text)">Edit and Export Back to Your Save (.rws)</strong><br>
@@ -1338,15 +1369,15 @@ Object.assign(App, {
               • <strong>Ideology certainty:</strong> Pawns with an ideoligion get a 0 to 100% certainty slider in the Pawn Manager. Drag it and it is written on export.<br>
               • <strong>Catalogues:</strong> The trait, health-condition, relation, passion, and ideology-role definitions (vanilla plus everything from your installed mods) are built when you click <strong>Scan Mods</strong> at the top of the Pawn Manager (or <strong>Scan Game/Mod Folder</strong> in the Trait Manager). Do that once so modded content appears in the editors and exact role restrictions are available. Scans are cached, so the next one skips files that have not changed and finishes much faster. Even with no scan, any modded passion already on your imported pawns still shows and stays pickable.<br>
               • <strong>Mod-not-in-save warning:</strong> RimJobs reads your save's active modlist and remembers which mod each scanned trait, condition, relation and passion came from. If you assign content from a mod that is not active in this save, the editor flags it (&#9888; mod not in save) so you do not write a def the game cannot load. Content already on your pawns, or from mods in the save, never warns.<br>
-              • <strong>Safe by design:</strong> Export always writes a NEW file (<code>yoursave_rimjobs.rws</code>) and never touches your original. Only the values you actually change are written, so the rest of the save, including all modded data, is left exactly as it was. A structure check aborts the export rather than write a broken file.<br>
+              • <strong>Safe by design:</strong> Export always writes a NEW file (<code>yoursave_rimjobs.rws</code>) and never touches your original. Only the values you actually change are written (including colonists stored in caravans or transport pods, without leaking edits into carried corpses or animals), XML special characters are escaped, and the rest of the save - including all modded data - is left exactly as it was. A tag-balance structure check aborts the export rather than write a broken file.<br>
               • <strong>What it does not do:</strong> Only colonists imported from that save can be written back (pawns created from scratch in RimJobs are skipped). Value edits do not trigger mod features that fire on in-game events, for example Vanilla Skills Expanded only offers an expertise pick when a pawn levels up, so jumping a skill to a high level will not pop that prompt.
             </div></div>
 
             <div><strong style="color:var(--text)">Share and Import Pawns</strong><br>
-            Use a pawn's <strong>Share</strong> button to copy that one pawn, or <strong>Share All</strong> at the top of the Pawn Manager to copy your whole colony, to the clipboard. Click the <strong>Import</strong> button in the sidebar to paste them back in (it imports one shared pawn or every pawn from a Share All, up to the pawn cap). Import also understands two raw formats:
+            Use a pawn's <strong>Share</strong> button to copy that one pawn, or <strong>Share All</strong> at the top of the Pawn Manager to copy your whole colony, to the clipboard. Internal save-file IDs and pending save-edit queues are stripped automatically when sharing or importing. Click the <strong>Import</strong> button in the sidebar to paste them back in (it imports one shared pawn or every pawn from a Share All, up to the pawn cap). Import also understands two raw formats:
             <div style="margin-top:4px; padding-left:12px; border-left:2px solid var(--accent-glow)">
-              • <strong>XML:</strong> Paste a pawn's XML snippet (from save files or wiki). Skill levels, passions, and names are auto-detected.<br>
-              • <strong>Plain Text:</strong> Paste skill lines like "Shooting: 12" or "Melee 8 (Major)". Each skill and passion is parsed automatically.
+              • <strong>XML:</strong> Paste a pawn's XML snippet (from save files or wiki). Skill levels (clamped to 0-20), passions, and names are auto-detected.<br>
+              • <strong>Plain Text:</strong> Paste skill lines like "Shooting: 12" or "Melee 8 (Major)". Each skill (clamped to 0-20) and passion is parsed automatically.
             </div></div>
 
             <div><strong style="color:var(--text)">Mod Awareness</strong><br>
@@ -1364,10 +1395,10 @@ Object.assign(App, {
               • <strong>Behaviour:</strong> Startup window mode, minimise-to-tray, tooltips, deletion confirmation, item limits, and "Pre-load mod data in the background". Background scans pause during save import and may be skipped when available memory is below 4 GiB. A manual Scan Mods still works when you request it.<br>
               • <strong>Priorities Input:</strong> Configure click direction, wheel direction, wheel on/off, and priority wrapping. The numbered range itself lives on the Priorities toolbar.<br>
               • <strong>Typography:</strong> Override heading, body, and mono font sizes independently.<br>
-              • <strong>Tab Visibility:</strong> Hide tabs you don't use. Settings, Manual, and Legal are always visible.<br>
+              • <strong>Tab Visibility:</strong> Hide tabs you don't use (including Records). Settings, Manual, and Legal are always visible.<br>
               • <strong>Modded Jobs:</strong> Add modded work types and assign them to skill categories.<br>
               • <strong>Mod Awareness:</strong> See active mod sources and toggle hiding modded content globally.<br>
-              • <strong>Data:</strong> Export/import your full colony data as JSON for backup or sharing. Large colonies are stored in <code>%APPDATA%\RimJobs\rimjobs-state.json</code> with a rotated <code>rimjobs-state.backup.json</code> backup. The save-location pill can point automatic saves at a file you choose.
+              • <strong>Data &amp; Offline Privacy:</strong> Export/import your full colony data as JSON for backup or sharing. Large colonies are stored atomically in <code>%APPDATA%\RimJobs\rimjobs-state.json</code> with a rotated <code>rimjobs-state.backup.json</code> backup. The save-location pill can point automatic saves at a JSON file you choose, <strong>Save &amp; Quit</strong> waits for the write to finish before closing, and <strong>Reset All</strong> clears both browser storage and the saved desktop state file. RimJobs runs completely offline and blocks external network requests.
             </div></div>
 
             <div><strong style="color:var(--text)">Troubleshooting &amp; Crash Reports</strong><br>
@@ -1420,7 +1451,8 @@ Object.assign(App, {
               • <strong>Opacity Slider:</strong> Adjust window transparency (30%-100%). Enable <strong>Lock window transparency</strong> in Settings to preserve the chosen level and disable accidental slider changes across launches.<br>
               • <strong>Widget/Full Toggle:</strong> Smooth animated transition between compact widget and full-size mode. Works from any state including collapsed.<br>
               • <strong>Pin:</strong> Lock the window position so it can't be accidentally moved.<br>
-              • <strong>Collapse:</strong> Shrink to a slim titlebar. Drag it anywhere, then expand to resume.<br>
+              • <strong>Collapse:</strong> Shrink to the floating RimJobs logo. Drag or flick it anywhere on screen, then click it to expand and resume.<br>
+              • <strong>Keyboard Capture:</strong> Clicking any text or number field captures typing into the non-focusable overlay while leaving RimWorld focused; press Escape or click outside to release. Dropdowns and checkboxes stay native, with keyboard focus outlines when tabbing.<br>
               • <strong>Snap:</strong> Use the ◣ / ◢ buttons to snap to the left or right half of your screen.<br>
               • <strong>F12:</strong> Global hotkey to show/hide the overlay.<br>
               • <strong>System Tray:</strong> Right-click the tray icon for Open/Close options.
@@ -1550,13 +1582,33 @@ Object.assign(App, {
       };
       this._helpActiveSection = null;
       // A real user scroll (wheel/touch) releases the click-pin so the scrollspy resumes.
+      this._helpCleanup();
       const releaseJump = () => { this._helpJumpLocked = false; };
+      const onScroll = () => {
+        if (!ticking) { ticking = true; requestAnimationFrame(update); }
+      };
       scrollOwner.addEventListener('wheel', releaseJump, { passive: true });
       scrollOwner.addEventListener('touchmove', releaseJump, { passive: true });
-      scrollOwner.addEventListener('scroll', () => {
-        if (!ticking) { ticking = true; requestAnimationFrame(update); }
-      });
+      scrollOwner.addEventListener('scroll', onScroll);
+      this._helpScrollOwner = scrollOwner;
+      this._helpReleaseJump = releaseJump;
+      this._helpScrollHandler = onScroll;
       update(); // set initial active item
+    }
+  },
+
+  _helpCleanup() {
+    if (this._helpScrollOwner) {
+      if (this._helpReleaseJump) {
+        this._helpScrollOwner.removeEventListener('wheel', this._helpReleaseJump);
+        this._helpScrollOwner.removeEventListener('touchmove', this._helpReleaseJump);
+      }
+      if (this._helpScrollHandler) {
+        this._helpScrollOwner.removeEventListener('scroll', this._helpScrollHandler);
+      }
+      this._helpScrollOwner = null;
+      this._helpReleaseJump = null;
+      this._helpScrollHandler = null;
     }
   },
 
@@ -1613,7 +1665,13 @@ Object.assign(App, {
     }
 
     const catMap = (typeof RECORD_CATEGORY !== 'undefined' ? RECORD_CATEGORY : {});
-    const wasSearchFocused = document.activeElement && document.activeElement.id === 'recordsSearch';
+    const activeSearchEl = document.activeElement && document.activeElement.id === 'recordsSearch'
+      ? document.activeElement : null;
+    const wasSearchFocused = !!activeSearchEl;
+    let searchSelStart = null, searchSelEnd = null;
+    if (activeSearchEl) {
+      try { searchSelStart = activeSearchEl.selectionStart; searchSelEnd = activeSearchEl.selectionEnd; } catch (_) {}
+    }
 
     // Columns with data anywhere (keeps it tidy), then category-filtered.
     const dataCols = featured.filter(def => pawns.some(p => recordValue(p, def) !== 0));
@@ -1727,7 +1785,13 @@ Object.assign(App, {
 
     if (wasSearchFocused) {
       const si = document.getElementById('recordsSearch');
-      if (si) { si.focus(); const val = si.value; si.value = ''; si.value = val; }
+      if (si) {
+        si.focus();
+        const len = si.value.length;
+        const s = typeof searchSelStart === 'number' ? Math.min(len, searchSelStart) : len;
+        const e2 = typeof searchSelEnd === 'number' ? Math.min(len, searchSelEnd) : s;
+        try { si.setSelectionRange(s, e2); } catch (_) {}
+      }
     }
   },
 
@@ -1905,12 +1969,12 @@ Object.assign(App, {
 
     this._bindJournalActions(container);
 
-    // Auto-resize textareas to fit content
+    // Auto-resize textareas to fit content (batched write -> read -> write to avoid N forced reflows)
     if (jv === 'notes') {
-      container.querySelectorAll('.note-body').forEach(ta => {
-        ta.style.height = 'auto';
-        ta.style.height = ta.scrollHeight + 'px';
-      });
+      const tas = Array.from(container.querySelectorAll('.note-body'));
+      tas.forEach(ta => { ta.style.height = 'auto'; });
+      const heights = tas.map(ta => ta.scrollHeight);
+      tas.forEach((ta, i) => { ta.style.height = heights[i] + 'px'; });
     }
   },
 
@@ -2153,11 +2217,13 @@ Object.assign(App, {
 
   // -- PERFORMANCE DIAGNOSTICS --
   _perfToggle() {
+    if (this._perfLiveTimer) { clearInterval(this._perfLiveTimer); this._perfLiveTimer = null; }
     if (Perf.enabled) Perf.disable(); else Perf.enable();
     this.renderSettings();
   },
 
   _perfCaptureToggle() {
+    if (this._perfLiveTimer) { clearInterval(this._perfLiveTimer); this._perfLiveTimer = null; }
     if (Perf._capturing) {
       const report = Perf.stopCapture();
       this._perfLastReport = report;
@@ -2165,7 +2231,11 @@ Object.assign(App, {
     } else {
       Perf.startCapture();
       this._perfLiveTimer = setInterval(() => {
-        if (!Perf._capturing) { clearInterval(this._perfLiveTimer); return; }
+        if (!Perf._capturing) {
+          clearInterval(this._perfLiveTimer);
+          this._perfLiveTimer = null;
+          return;
+        }
         Perf._snapMemory();
         const panel = document.getElementById('perfLivePanel');
         if (panel) panel.textContent = Perf.formatReport(Perf.buildReport());

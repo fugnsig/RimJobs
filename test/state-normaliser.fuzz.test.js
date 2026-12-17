@@ -46,9 +46,10 @@ module.exports = function run() {
       if (!Array.isArray(s[k])) probs.push(`${k} not array`);
       else if (s[k].some(v => !v || typeof v !== 'object' || Array.isArray(v))) probs.push(`${k} has non-record entry`);
     });
-    ['defSources', 'geneColors', 'catLabels', 'precepts', 'settings', 'uiScroll', 'loadout', 'loadoutB', 'comparisonData'].forEach(k => {
+    ['defSources', 'geneColors', 'catLabels', 'precepts', 'settings', 'loadout', 'loadoutB', 'comparisonData'].forEach(k => {
       if (!s[k] || typeof s[k] !== 'object' || Array.isArray(s[k])) probs.push(`${k} not object`);
     });
+    if (!Number.isFinite(s.uiScroll) || s.uiScroll < 0) probs.push('uiScroll not non-negative number');
     if (!['torso', 'head', 'arms', 'hands', 'legs', 'feet'].includes(s.loadoutCoverageRegion)) probs.push('loadoutCoverageRegion invalid');
     if ('belt2' in s.loadout || 'belt2' in s.loadoutB) probs.push('legacy second belt survived');
     ['targetSharp', 'targetBlunt'].forEach(key => {

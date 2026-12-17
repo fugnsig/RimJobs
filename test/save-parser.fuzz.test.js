@@ -14,15 +14,27 @@ const path = require('path');
 const os = require('os');
 const { loadScripts } = require('./_harness');
 
+const FIXTURE_SAVE = path.join(__dirname, 'fixtures', 'minimal-colony.rws');
+
 function findSave() {
   if (process.env.RIMJOBS_SAVE && fs.existsSync(process.env.RIMJOBS_SAVE)) return process.env.RIMJOBS_SAVE;
-  const dir = path.join(os.homedir(), 'AppData', 'LocalLow', 'Ludeon Studios',
-    'RimWorld by Ludeon Studios', 'Saves');
-  if (!fs.existsSync(dir)) return null;
-  const saves = fs.readdirSync(dir).filter(f => f.endsWith('.rws'))
-    .map(f => ({ f, m: fs.statSync(path.join(dir, f)).mtimeMs }))
-    .sort((a, b) => b.m - a.m);
-  return saves.length ? path.join(dir, saves[0].f) : null;
+  if (process.env.RIMJOBS_USE_LOCAL_SAVES === '1') {
+    try {
+      const dir = path.join(os.homedir(), 'AppData', 'LocalLow', 'Ludeon Studios',
+        'RimWorld by Ludeon Studios', 'Saves');
+      if (fs.existsSync(dir)) {
+        const saves = fs.readdirSync(dir).filter(f => f.endsWith('.rws'))
+          .map(f => ({ f, m: fs.statSync(path.join(dir, f)).mtimeMs }))
+          .sort((a, b) => b.m - a.m);
+        if (saves.length) {
+          const candidate = path.join(dir, saves[0].f);
+          fs.accessSync(candidate, fs.constants.R_OK);
+          return candidate;
+        }
+      }
+    } catch (_) {}
+  }
+  return fs.existsSync(FIXTURE_SAVE) ? FIXTURE_SAVE : null;
 }
 
 module.exports = async function run() {

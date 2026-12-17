@@ -40,10 +40,14 @@ module.exports = async function run() {
       check('original path and spelling variants are rejected', result.ok === false);
       check('rejected export leaves original bytes intact', fs.readFileSync(source, 'utf8') === original);
     }
-    fs.linkSync(source, hardLink);
-    check('hard link to original is rejected', (await exportTo(hardLink)).ok === false);
-    fs.symlinkSync(sourceDir, junction, 'junction');
-    check('directory alias to original is rejected', (await exportTo(path.join(junction, 'colony.rws'))).ok === false);
+    let linked = false;
+    try { fs.linkSync(source, hardLink); linked = true; }
+    catch (err) { if (!['EPERM', 'EXDEV', 'ENOTSUP'].includes(err && err.code)) throw err; }
+    if (linked) check('hard link to original is rejected', (await exportTo(hardLink)).ok === false);
+    let symlinked = false;
+    try { fs.symlinkSync(sourceDir, junction, 'junction'); symlinked = true; }
+    catch (err) { if (!['EPERM', 'EXDEV', 'ENOTSUP'].includes(err && err.code)) throw err; }
+    if (symlinked) check('directory alias to original is rejected', (await exportTo(path.join(junction, 'colony.rws'))).ok === false);
     check('alias exports leave original intact', fs.readFileSync(source, 'utf8') === original);
     check('different file exports successfully', (await exportTo(output)).ok === true);
     check('new file contains edited XML', fs.readFileSync(output, 'utf8') === edited);

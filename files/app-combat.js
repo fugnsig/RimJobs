@@ -340,7 +340,7 @@ Object.assign(App, {
     //   melee:  AP * MeleeWeapon_DamageMultiplier (+ stuff for the auto/damage-derived case)
     //           (verified VerbProperties.AdjustedArmorPenetration)
     const ap  = isMelee
-      ? (w.ap || ((w.damage || 0) * 0.015)) * qDmg * stuffDmgMult
+      ? (w.ap ? w.ap * qDmg : ((w.damage || 0) * 0.015) * qDmg * stuffDmgMult)
       : (w.ap || ((w.damage || 0) * 0.015)) * qDmg;
 
     // Armour reduction - matches ArmorUtility.ApplyArmor from game source.
@@ -360,9 +360,10 @@ Object.assign(App, {
     const armorMult = num <= 1 ? (1 - 0.75 * num) : (num < 2 ? (2 - num) / 4 : 0);
     const effDmg = dmg * armorMult;
 
-    // Utility stat offsets (e.g. RangedCooldownFactor from heavy bandolier mods)
-    const rangedCdFactor = 1 + ((utility && utility.statOffsets && utility.statOffsets.rangedCooldownFactor) || 0);
-    const meleeCdFactor  = 1 + ((utility && utility.statOffsets && utility.statOffsets.meleeCooldownFactor) || 0);
+    // Utility stat offsets (e.g. RangedCooldownFactor, AimingDelayFactor)
+    const rangedCdFactor = Math.max(0, 1 + ((utility && utility.statOffsets && utility.statOffsets.rangedCooldownFactor) || 0));
+    const meleeCdFactor  = Math.max(0, 1 + ((utility && utility.statOffsets && utility.statOffsets.meleeCooldownFactor) || 0));
+    const aimingFactor   = Math.max(0, 1 + ((utility && utility.statOffsets && utility.statOffsets.aimingDelayFactor) || 0));
 
     // Shield belt that blocks ranged out: ranged DPS becomes 0
     const shieldBlocksRanged = utility && utility.blocksRangedOut === true;
@@ -386,8 +387,9 @@ Object.assign(App, {
     // Matches VerbProperties.AdjustedFullCycleTime exactly.
     // RangedWeapon_Cooldown has no quality StatPart - cooldown is NOT quality-scaled.
     const burstCount = Math.max(1, w.burstCount || 1);
+    const warmup     = (w.warmup || 0) * aimingFactor;
     const cooldown   = (w.cooldown || 0) * rangedCdFactor;
-    const cycleTime  = (w.warmup || 0) + cooldown + ((burstCount - 1) * (w.burstTicks || 0) / 60);
+    const cycleTime  = warmup + cooldown + ((burstCount - 1) * (w.burstTicks || 0) / 60);
     const paperDPS   = (effDmg * burstCount) / Math.max(0.001, cycleTime);
 
     const accT = Math.min(1.0, (w.accuracyTouch  || 0) * q.acc);
@@ -414,10 +416,14 @@ Object.assign(App, {
       const parsed = Number(value);
       return Number.isFinite(parsed) ? parsed : fallback;
     };
-    const maxEnergy = finite(util.shieldMax);
+    const qDef = (typeof APPAREL_QUALITIES !== 'undefined'
+      ? APPAREL_QUALITIES.find(qq => qq.id === (util.quality || 'normal')) || APPAREL_QUALITIES[2]
+      : null);
+    const qMult = qDef ? (qDef.armorMult !== undefined ? qDef.armorMult : (qDef.mult || 1)) : 1;
+    const maxEnergy = finite(util.shieldMax) * qMult;
     const parsedLoss = finite(util.shieldLossPerDmg, 0.033);
     const lossPerDmg = parsedLoss > 0 ? parsedLoss : 0.033;
-    const rechargeRate = finite(util.shieldRecharge);
+    const rechargeRate = finite(util.shieldRecharge) * qMult;
     return {
       effectiveHP: maxEnergy / lossPerDmg,
       rechargePerSec: (rechargeRate / lossPerDmg),
@@ -675,7 +681,7 @@ Object.assign(App, {
             <div style="display:flex; justify-content:space-between; align-items:center">
               <div>
                 <div class="widget-gear-name">${star(w)}${grip}${_escapeHtml(w.name)}${_modBadge(w)}</div>
-                <div class="widget-gear-sub">${w.range || 'Melee'} · ${w.type} · <span style="color:${q.color}; font-weight:700">${q.label}</span>${w.stuff ? ' · ' + _escapeHtml(((findMaterial(w.stuff, this.state.materials) || {}).label || w.stuff)) : ''}</div>
+                <div class="widget-gear-sub">${_escapeHtml(w.range || 'Melee')} · ${_escapeHtml(w.type)} · <span style="color:${q.color}; font-weight:700">${q.label}</span>${w.stuff ? ' · ' + _escapeHtml(((findMaterial(w.stuff, this.state.materials) || {}).label || w.stuff)) : ''}</div>
               </div>
             </div>
             <div class="widget-gear-stats">
@@ -725,7 +731,7 @@ Object.assign(App, {
           <tr style="border-bottom:1px solid var(--border); ${w.favourite ? 'background:rgba(232,168,56,0.04)' : ''}" ${isManual ? `data-gear-id="${_escapeHtml(w.id)}" draggable="true" ondragstart="App.handleWeaponDragStart(event,this.dataset.gearId)" ondragover="App.handleWeaponDragOver(event)" ondragleave="App.handleWeaponDragLeave(event)" ondrop="App.handleWeaponDrop(event,this.dataset.gearId)" ondragend="App.handleWeaponDragEnd(event)"` : ''}>
             <td style="padding:12px">
               <div style="font-weight:700; color:var(--text); display:flex; align-items:center">${star(w)}${grip}${_escapeHtml(w.name)}${_modBadge(w)}</div>
-              <div style="font-size:var(--f-xs); color:var(--text3); ${isManual ? 'padding-left:20px' : ''}">${w.range ? 'Range: ' + w.range : 'Melee'} | ${w.type}${w.stuff ? ' | ' + _escapeHtml(((findMaterial(w.stuff, this.state.materials) || {}).label || w.stuff)) : ''}</div>
+              <div style="font-size:var(--f-xs); color:var(--text3); ${isManual ? 'padding-left:20px' : ''}">${w.range ? 'Range: ' + _escapeHtml(w.range) : 'Melee'} | ${_escapeHtml(w.type)}${w.stuff ? ' | ' + _escapeHtml(((findMaterial(w.stuff, this.state.materials) || {}).label || w.stuff)) : ''}</div>
             </td>
             <td style="padding:12px">
               <span style="font-size:var(--f-xs); font-weight:700; color:${q.color}; text-transform:uppercase; background:rgba(0,0,0,0.2); padding:2px 6px; border-radius:4px">${q.label}</span>
@@ -1622,7 +1628,22 @@ Object.assign(App, {
       const fmtMass = (v) => v.toFixed(2) + ' kg';
 
       const calcSide = (items, wpn) => {
-        const coveringItems = items.filter(item => this._apparelCoversRegion(item, coverageRegion));
+        const resolvedItems = items.map(item => {
+          const stats = this._calcApparelStats(item, 0);
+          return {
+            item,
+            stats,
+            effective: {
+              ...item,
+              armorSharp: stats.armorSharp,
+              armorBlunt: stats.armorBlunt,
+              _qualityAlreadyApplied: true
+            }
+          };
+        });
+        const coveringItems = resolvedItems
+          .filter(entry => this._apparelCoversRegion(entry.item, coverageRegion))
+          .map(entry => entry.effective);
         const prot0 = Engine.calculateLoadoutProtection(coveringItems, 0);
         const prot20 = Engine.calculateLoadoutProtection(coveringItems, 20);
         // Find the utility (belt) item and compute shield stats + stat offsets
@@ -1632,10 +1653,10 @@ Object.assign(App, {
         const apparelMass = items.reduce((s, i) => s + (i.mass || 0), 0);
         return {
           prot0, prot20,
-          cold: items.reduce((s, i) => s + (i.insulationCold || 0), 0),
-          heat: items.reduce((s, i) => s + (i.insulationHeat || 0), 0),
+          cold: resolvedItems.reduce((s, e) => s + (e.stats.insulationCold || 0), 0),
+          heat: resolvedItems.reduce((s, e) => s + (e.stats.insulationHeat || 0), 0),
           mass: apparelMass + (wpn && wpn.mass ? wpn.mass : 0), // total carried mass incl. weapon
-          moveSpeed: items.reduce((s, i) => s + (i.moveSpeed || 0) + ((i.statOffsets && i.statOffsets.moveSpeed) || 0), 0),
+          moveSpeed: items.reduce((s, i) => s + (i.movePenalty || 0) + (i.moveSpeed || 0) + ((i.statOffsets && i.statOffsets.moveSpeed) || 0), 0),
           weapon: wpn || null,
           weaponName: wpn ? wpn.name : '-',
           weaponDps: wpn ? (this._calcWeaponDPS(wpn, 0, 0, utilItem).paper || 0) : 0,
@@ -2308,7 +2329,7 @@ Object.assign(App, {
             Each layer rolls a random 0-100 vs <em>effective armour = base - weapon AP</em>.
             Roll &lt; effArmour/2 → full deflect. Roll &lt; effArmour → damage halved (Sharp converted to Blunt).
             Roll ≥ effArmour → armour has no effect. Layers stack multiplicatively - two 50% mitigation layers = 25% of original damage.
-            <br><span style="color:var(--p3-txt)">Note: Inner layers always roll their <em>Sharp</em> rating even after a Sharp→Blunt conversion by an outer layer.</span>
+            <br><span style="color:var(--p3-txt)">Note: Once an outer layer halves a Sharp hit and converts it to Blunt, inner layers roll against their <em>Blunt</em> rating (matching RimWorld's ArmorUtility.ApplyArmor).</span>
           </div>
           <div style="display:grid; grid-template-columns: repeat(4, 1fr); gap:12px; margin-bottom:12px">
             <div style="background:var(--surface3); padding:10px; border-radius:8px; text-align:center">

@@ -16,13 +16,13 @@ const Engine = {
   calculateRealWorkSpeed(pawn, job) {
     const wsMod = this.calculateWorkSpeedMod(pawn); // WorkSpeedGlobal equivalent
 
-    if (!job.speedFormula) {
+    if (!job.speedFormula || !job.skill) {
       // Jobs with no skill component (hauling, cleaning, firefight, etc.)
       // Use GeneralLaborSpeed: base(1) * WorkSpeedGlobal * Manipulation(1) * Sight(capped)
       return 1.0 * wsMod;
     }
 
-    const skill = App.effectiveSkill(pawn, job.skill || 'intellectual');
+    const skill = App.effectiveSkill(pawn, job.skill);
     const f = job.speedFormula;
 
     if (f.curve) {
@@ -70,10 +70,19 @@ const Engine = {
     return Number.isInteger(value) && value >= 0 && value <= 999 ? value : null;
   },
 
-  _canAddResearchAssignment(pawnId, priorities) {
+  _canAddResearchAssignment(pawnId, priorities, pawns) {
     const benches = this._researchBenchCount();
-    return benches === null || benches > 0 && (this._hasWorkPriority(priorities[pawnId]?.research)
-      || Object.values(priorities).filter(row => this._hasWorkPriority(row?.research)).length < benches);
+    if (benches === null) return true;
+    if (benches <= 0) return false;
+    if (this._hasWorkPriority(priorities[pawnId]?.research)) return true;
+    const activePawns = Array.isArray(pawns)
+      ? pawns
+      : (typeof App !== 'undefined' && App.state && Array.isArray(App.state.pawns) ? App.state.pawns : null);
+    if (activePawns) {
+      const assignedActive = activePawns.filter(p => p && !p.downed && this._hasWorkPriority(priorities[p.id]?.research)).length;
+      return assignedActive < benches;
+    }
+    return Object.values(priorities).filter(row => this._hasWorkPriority(row?.research)).length < benches;
   },
 
   // FireTerror causes panic near fire, not a vanilla work incapability. This is
@@ -735,7 +744,9 @@ const Engine = {
   _c7TemporalMechanism(pawnContext) {
     if (!pawnContext || !pawnContext.c5Context
         || typeof TemporalProfileResolver === 'undefined') return null;
-    const profile = TemporalProfileResolver.resolve(pawnContext.c5Context);
+    const profile = typeof pawnContext.temporalProfile === 'function'
+      ? pawnContext.temporalProfile()
+      : TemporalProfileResolver.resolve(pawnContext.c5Context);
     const dimensions = profile.dimensions || {};
     const dimension = name => dimensions[name] || {
       confidence: 'unknown', completeness: 'unknown', unresolvedSources: [],
@@ -982,7 +993,7 @@ const Engine = {
       if (isChild && !isBaby) joyHours += 2;
       if (isBaby) joyHours = 0;
       // Psycasters get a dedicated meditation window to regain psyfocus.
-      const meditateHours = (isPsycaster && !isBaby) ? 2 : 0;
+      let meditateHours = (isPsycaster && !isBaby) ? 2 : 0;
 
       // Needs night shift?
       // Undergrounder changes mood preferences, not UV sensitivity.
@@ -1005,11 +1016,15 @@ const Engine = {
       // Work hours: base 10, +1 for heavy workload, -2 for low workload.
       // Downed pawns and under-7s get no Work blocks; 7-12s get a short block (most
       // jobs unlock at age 7, skilled ones at 10-13 - see JOB_MIN_AGE).
-      const anyHours = 24 - sleepHours - joyHours - meditateHours;
+      sleepHours = Math.max(0, Math.min(24, sleepHours));
+      const awakeBudget = Math.max(0, 24 - sleepHours);
+      joyHours = Math.max(0, Math.min(joyHours, awakeBudget));
+      meditateHours = Math.max(0, Math.min(meditateHours, Math.max(0, awakeBudget - joyHours)));
+      const anyHours = Math.max(0, 24 - sleepHours - joyHours - meditateHours);
       let workHours = (isDowned || isYoungChild) ? 0
         : isChild ? Math.min(6, anyHours)
         : Math.min(anyHours, p1Count >= 5 ? 12 : p1Count >= 3 ? 10 : 8);
-      const freeHours = 24 - sleepHours - workHours - joyHours - meditateHours;
+      const freeHours = Math.max(0, 24 - sleepHours - workHours - joyHours - meditateHours);
 
       // Is this pawn a critical-job specialist? (doctor, cook)
       const isCritical = !isChild && !isDowned && ['doctoring', 'cooking'].some(jId =>
@@ -1774,7 +1789,9 @@ const Engine = {
     const xeno = App.getXeno(p.xenotype);
     if (xeno.genes && xeno.genes.length > 0) {
       xeno.genes.forEach(gId => {
-        const gene = (typeof GENES !== 'undefined' ? GENES : []).find(g => g.id === gId) || (App.state.customGenes && App.state.customGenes[gId]);
+        const gene = (typeof App._resolveGeneDef === 'function' ? App._resolveGeneDef(gId) : null)
+          || (typeof GENES !== 'undefined' ? GENES : []).find(g => g.id === gId)
+          || (App.state.customGenes && App.state.customGenes[gId]);
         if (gene && gene.workSpeed) mod += gene.workSpeed;
       });
     }
@@ -1890,20 +1907,22 @@ const Engine = {
         return;
       }
 
-      const assigned = capable.filter(p => priorities[p.id]?.[j.id] != null);
+      const assigned = capable.filter(p => this._hasWorkPriority(priorities[p.id]?.[j.id]));
       const researchFull = researchBenches !== null && assigned.length >= researchBenches;
       const recommendationPool = researchFull ? assigned : capable;
       const atP1 = assigned.filter(p => priorities[p.id]?.[j.id] === 1);
+      const isSimpleMode = App.state.settings && App.state.settings.manualPriorities === false;
 
       // Gap: important job with no assignment
       if (j.important && assigned.length === 0) {
         const best = this._bestPawnForJob(recommendationPool, j, contextMap, evaluationMap);
         gaps.push({ jobId: j.id, jobName: j.name, severity: 'critical', reason: `No pawn assigned to ${j.name}`, bestPawn: best });
       }
-      // Gap: important job with no P1
-      else if (j.important && atP1.length === 0 && assigned.length > 0) {
+      // Gap: important job with no P1 (manual numeric priority mode only)
+      else if (j.important && !isSimpleMode && atP1.length === 0 && assigned.length > 0) {
         const best = this._bestPawnForJob(recommendationPool, j, contextMap, evaluationMap);
-        gaps.push({ jobId: j.id, jobName: j.name, severity: 'warning', reason: `${j.name} has no P1 assignment (best assigned at P${priorities[assigned[0].id][j.id]})`, bestPawn: best });
+        const bestAssignedPrio = Math.min(...assigned.map(p => priorities[p.id][j.id]));
+        gaps.push({ jobId: j.id, jobName: j.name, severity: 'warning', reason: `${j.name} has no P1 assignment (best assigned at P${bestAssignedPrio})`, bestPawn: best });
       }
       // Gap: skill-linked important job with low effective speed
       else if (j.important && j.skill && atP1.length > 0) {
@@ -1945,7 +1964,7 @@ const Engine = {
           const speedPct = best.realSpeed ? (best.realSpeed * 100).toFixed(0) + '% speed' : '';
           const focusQuality = isFocused && this._strategicFocusCandidateQuality(best, j);
           const normalRecommendation = j.important
-            && (currentPrio === null || currentPrio > professionalPriority)
+            && (currentPrio == null || currentPrio > professionalPriority)
             && (best.realSpeed >= 0.6 || best.score >= 80);
           const focusRecommendation = focusQuality
             && (currentPrio == null || currentPrio > focusPriority);
@@ -2028,12 +2047,14 @@ const Engine = {
   },
 
   calculateLoadoutProtection(items, ap = 0) {
-    let state = { sharp100: 1.0, sharp50blunt: 0.0, blunt100: 0.0, blunt50: 0.0, blunt25: 0.0, zero: 0.0 };
+    let state = { sharp100: 1.0, sharp50blunt: 0.0, blunt100: 0.0, blunt50: 0.0, blunt25: 0.0, blunt12_5: 0.0, zero: 0.0 };
     items = Array.isArray(items) ? items.filter(item => item && typeof item === 'object') : [];
-    
-    // Sort items by layer: Belt -> Outer -> Middle -> Skin
-    const layerOrder = { belt: 0, outer: 1, middle: 2, skin: 3, utility: 0 };
+    const safeAp = Number.isFinite(Number(ap)) ? Number(ap) : 0;
+
+    // Sort items outermost -> innermost: Eyes/Head -> Belt/Utility -> Outer -> Middle -> Skin
+    const layerOrder = { eyes: 0, head: 1, belt: 2, utility: 2, outer: 3, middle: 4, skin: 5 };
     const quality = (item) => {
+      if (item._qualityAlreadyApplied) return 1;
       const q = APPAREL_QUALITIES.find(qq => qq.id === (item.quality || 'normal')) || APPAREL_QUALITIES[2];
       return q.armorMult !== undefined ? q.armorMult : (q.mult || 1);
     };
@@ -2045,39 +2066,46 @@ const Engine = {
 
     sorted.forEach(item => {
       const mult = quality(item);
-      const s = Math.max(0, Math.min(200, ((item.armorSharp ?? item.sharp ?? 0) * mult) * 100) - ap);
-      const b = Math.max(0, Math.min(200, ((item.armorBlunt ?? item.blunt ?? 0) * mult) * 100) - ap);
-      
+      const rawSharp = Number(item.armorSharp ?? item.sharp ?? 0);
+      const rawBlunt = Number(item.armorBlunt ?? item.blunt ?? 0);
+      const sharpVal = Number.isFinite(rawSharp) ? rawSharp : 0;
+      const bluntVal = Number.isFinite(rawBlunt) ? rawBlunt : 0;
+      const s = Math.max(0, Math.min(200, (sharpVal * mult) * 100) - safeAp);
+      const b = Math.max(0, Math.min(200, (bluntVal * mult) * 100) - safeAp);
+
       const dS = Math.min(1, s / 200);
       const mS = Math.min(1, s / 100) - dS;
       const pS = 1 - dS - mS;
-      
+
       const dB = Math.min(1, b / 200);
       const mB = Math.min(1, b / 100) - dB;
       const pB = 1 - dB - mB;
-      
-      let next = { sharp100: 0, sharp50blunt: 0, blunt100: 0, blunt50: 0, blunt25: 0, zero: 0 };
-      
+
+      let next = { sharp100: 0, sharp50blunt: 0, blunt100: 0, blunt50: 0, blunt25: 0, blunt12_5: 0, zero: 0 };
+
       next.zero += state.sharp100 * dS;
       next.sharp50blunt += state.sharp100 * mS;
       next.sharp100 += state.sharp100 * pS;
-      
+
       next.zero += state.sharp50blunt * dB;
       next.blunt25 += state.sharp50blunt * mB;
       next.sharp50blunt += state.sharp50blunt * pB;
-      
+
       next.zero += state.blunt100 * dB;
       next.blunt50 += state.blunt100 * mB;
       next.blunt100 += state.blunt100 * pB;
-      
+
       next.zero += state.blunt50 * dB;
       next.blunt25 += state.blunt50 * mB;
       next.blunt50 += state.blunt50 * pB;
-      
+
       next.zero += state.blunt25 * dB;
-      next.zero += state.blunt25 * mB; 
+      next.blunt12_5 += state.blunt25 * mB;
       next.blunt25 += state.blunt25 * pB;
-      
+
+      next.zero += state.blunt12_5 * dB;
+      next.blunt12_5 += state.blunt12_5 * (mB + pB);
+
       next.zero += state.zero;
       state = next;
     });

@@ -77,6 +77,15 @@ module.exports = function run() {
   check('sidebar editors stay with sidebar guidance', manualOrder.indexOf('Xenotype') === manualOrder.indexOf('Share and Import') + 1
     && manualOrder.indexOf('Custom Traits') === manualOrder.indexOf('Xenotype') + 1);
   check('Settings feature stays with Settings tab', manualOrder.indexOf('Mod Awareness') === manualOrder.indexOf('Settings') + 1);
+  check('Shift Planner manual accurately reflects UV and Undergrounder rules',
+    source.includes('Undergrounder adjusts mood preferences, not UV sensitivity')
+    && !source.includes('sleeps through daylight unless Undergrounder'));
+  check('Raids manual does not claim predicted next-raid date window and notes Randy clamping',
+    !source.includes('Shows the earliest and latest dates the next raid can arrive')
+    && source.includes('clamped to 35 - 10,000'));
+  check('Offline privacy and Records tab visibility are documented in Settings',
+    source.includes('blocks external network requests')
+    && source.includes('including Records'));
 
   return { name: 'in-app manual content', failures, total };
 };

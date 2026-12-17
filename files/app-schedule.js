@@ -19,7 +19,17 @@ Object.assign(App, {
 
   selectShiftType(idx) {
     this.state.selectedShiftType = idx;
-    this.renderSchedule();
+    const items = document.querySelectorAll('.sched-legend-item');
+    if (items.length) {
+      items.forEach((item, i) => {
+        const selected = i === idx;
+        item.classList.toggle('sched-legend-selected', selected);
+        item.style.outline = selected ? '2px solid var(--accent)' : '';
+        item.style.outlineOffset = selected ? '1px' : '';
+      });
+    } else {
+      this.renderSchedule();
+    }
   },
 
   _schedPainting: false,
@@ -50,19 +60,18 @@ Object.assign(App, {
     const color = this._schedDisplayColour(type);
     const marker = this._schedMarker(type);
     const label = this.state.shiftTypes[type];
-    // Try full-mode table rows first
-    const rows = document.querySelectorAll('.sched-row');
-    const pawnIdx = this.state.pawns.indexOf(p);
-    if (rows[pawnIdx]) {
-      const cell = rows[pawnIdx].children[hour + 1]; // +1 for name column
-      if (cell) {
-        cell.style.background = color;
-        cell.textContent = marker;
-        cell.title = `${_pawnDisplayName(p)} ${hour}:00 - ${label}`;
-      }
+    const escPid = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+      ? CSS.escape(String(pid))
+      : String(pid).replace(/["\\]/g, '\\$&');
+    // Update full-mode table cell by pawn id + hour (safe when filtered or sorted)
+    const tableCell = document.querySelector(`.sched-td-cell[data-sched-pid="${escPid}"][data-sched-hour="${hour}"]`);
+    if (tableCell) {
+      tableCell.style.background = color;
+      tableCell.textContent = marker;
+      tableCell.title = `${_pawnDisplayName(p)} ${hour}:00 - ${label}`;
     }
     // Also update strip-mode cells (widget)
-    const stripCell = document.querySelector(`.sched-strip-cell[data-sched-pid="${pid}"][data-sched-hour="${hour}"]`);
+    const stripCell = document.querySelector(`.sched-strip-cell[data-sched-pid="${escPid}"][data-sched-hour="${hour}"]`);
     if (stripCell) {
       stripCell.style.background = color;
       stripCell.textContent = marker;
@@ -76,22 +85,35 @@ Object.assign(App, {
   _schedUpdateActives() {
     const types = this.state.shiftTypes;
     const sleepIdx = types.indexOf('Sleep');
+    const schedSearch = (this._schedFilter || '').toLowerCase();
+    const activePawns = this.state.pawns.filter(p => !schedSearch
+      || _pawnDisplayName(p, '').toLowerCase().includes(schedSearch));
     const hourlyCoverage = Array(24).fill(0);
-    this.state.pawns.forEach(p => {
-      p.schedule.forEach((type, hour) => {
+    activePawns.forEach(p => {
+      (p.schedule || []).forEach((type, hour) => {
         if (type !== sleepIdx) hourlyCoverage[hour]++;
       });
     });
     const maxCoverage = Math.max(...hourlyCoverage, 1);
     const activesRow = document.querySelector('.sched-row-actives');
-    if (!activesRow) return;
-    const cells = activesRow.querySelectorAll('.sched-td-active');
-    cells.forEach((cell, i) => {
-      const count = hourlyCoverage[i];
-      const pct = count / maxCoverage;
-      cell.style.background = `rgba(var(--accent-rgb), ${(0.08 + pct * 0.45).toFixed(2)})`;
-      cell.textContent = count || '';
-    });
+    if (activesRow) {
+      const cells = activesRow.querySelectorAll('.sched-td-active');
+      cells.forEach((cell, i) => {
+        const count = hourlyCoverage[i];
+        const pct = count / maxCoverage;
+        cell.style.background = `rgba(var(--accent-rgb), ${(0.08 + pct * 0.45).toFixed(2)})`;
+        cell.textContent = count || '';
+      });
+    }
+    const stripActives = document.querySelectorAll('.sched-strip-active-cell');
+    if (stripActives.length) {
+      stripActives.forEach((cell, i) => {
+        const count = hourlyCoverage[i];
+        const pct = count / maxCoverage;
+        cell.style.background = `rgba(var(--accent-rgb), ${(0.1 + pct * 0.5).toFixed(2)})`;
+        cell.textContent = count || '';
+      });
+    }
   },
 
   autoOptimizeSchedules() {
@@ -329,7 +351,7 @@ Object.assign(App, {
     this._schedProposals = null;
     this.triggerAutoSave();
     this.renderSchedule();
-    this.toast(`Shifted ${_escapeHtml(pr.pawnName)} sleep to ${this._schedFmtHour(pr.proposedSleep.start)}-${this._schedFmtHour((pr.proposedSleep.start + pr.proposedSleep.hours) % 24)}.`);
+    this.toast(`Shifted ${pr.pawnName} sleep to ${this._schedFmtHour(pr.proposedSleep.start)}-${this._schedFmtHour((pr.proposedSleep.start + pr.proposedSleep.hours) % 24)}.`);
   },
 
   // -- CONTENT HUB ACTIONS --
@@ -377,19 +399,20 @@ Object.assign(App, {
       // Compact strip layout: pawn name + 24 colored cells as a painted bar
       const pawnStrips = filteredPawns.map(p => { try {
         const sched = Array.isArray(p.schedule) && p.schedule.length===24 ? p.schedule : Array(24).fill(0);
+        const pidAttr = _escapeHtml(p.id);
         const cells = sched.map((type, hour) => {
           const t = (Number.isFinite(type) && type >= 0 && type < types.length) ? type : 0;
-          return `<div class="sched-strip-cell" data-sched-pid="${p.id}" data-sched-hour="${hour}" onmousedown="App._schedPaintStart('${p.id}',${hour},event)" onmouseover="App._schedPaintOver('${p.id}',${hour})" ontouchstart="App._schedPaintStart('${p.id}',${hour},event)" oncontextmenu="event.preventDefault()" title="${hour}:00 - ${_escapeHtml(types[t]||'?')}" style="background:${displayColors[t]}">${this._schedMarker(t)}</div>`;
+          return `<div class="sched-strip-cell" data-sched-pid="${pidAttr}" data-sched-hour="${hour}" onmousedown="App._schedPaintStart(this.dataset.schedPid,${hour},event)" onmouseover="App._schedPaintOver(this.dataset.schedPid,${hour})" ontouchstart="App._schedPaintStart(this.dataset.schedPid,${hour},event)" ontouchend="App._schedPainting=false" ontouchcancel="App._schedPainting=false" oncontextmenu="event.preventDefault()" title="${hour}:00 - ${_escapeHtml(types[t]||'?')}" style="background:${displayColors[t]}">${this._schedMarker(t)}</div>`;
         }).join('');
         return `<div class="sched-strip-row">
-          <input class="sched-strip-name sched-name-input" value="${_escapeHtml(_pawnDisplayName(p, ''))}" oninput="App.renameNickname('${p.id}', this.value)" ${p.downed ? 'style="color:var(--p4-txt)" title="Downed, incapacitated in bed; the game ignores their schedule until they recover"' : ''}>
+          <input class="sched-strip-name sched-name-input" value="${_escapeHtml(_pawnDisplayName(p, ''))}" data-pid="${pidAttr}" oninput="App.renameNickname(this.dataset.pid, this.value)" ${p.downed ? 'style="color:var(--p4-txt)" title="Downed, incapacitated in bed; the game ignores their schedule until they recover"' : ''}>
           <div class="sched-strip-bar" onmouseup="App._schedPainting=false" onmouseleave="App._schedPainting=false">${cells}</div>
         </div>`;
       } catch(err) { console.warn('Strip render error', p?.id, err); return ''; } }).join('');
 
       const activeBar = hourlyCoverage.map(count => {
         const pct = count / maxCoverage;
-        return `<div class="sched-strip-cell" style="background:rgba(var(--accent-rgb), ${(0.1 + pct * 0.5).toFixed(2)}); font-size:calc(8px * var(--font-scale)); color:var(--bg); font-weight:800; display:flex; align-items:center; justify-content:center">${count || ''}</div>`;
+        return `<div class="sched-strip-cell sched-strip-active-cell" style="background:rgba(var(--accent-rgb), ${(0.1 + pct * 0.5).toFixed(2)}); font-size:calc(8px * var(--font-scale)); color:var(--bg); font-weight:800; display:flex; align-items:center; justify-content:center">${count || ''}</div>`;
       }).join('');
 
       // Hour markers with even spacing
@@ -422,8 +445,8 @@ Object.assign(App, {
               ${Array.from({length:24}).map((_,i) => `<th class="sched-th-hour">${i}</th>`).join('')}
             </tr></thead>
             <tbody>
-              ${filteredPawns.map(p => { try { const isNightOwl = (p.traits||[]).includes('night_owl'); const xeno = this.getXeno(p.xenotype); const uvLvl = xeno.uvSensitivity||0; const sched = Array.isArray(p.schedule) && p.schedule.length===24 ? p.schedule : Array(24).fill(0); return `
-                <tr class="sched-row" draggable="true" ondragstart="App.handleTableDragStart(event, '${p.id}')" ondragover="App.handleTableDragOver(event)" ondragleave="App.handleTableDragLeave(event)" ondrop="App.handleTableDrop(event, '${p.id}')" ondragend="App.handleTableDragEnd(event)"><td class="sched-td-name"><span style="cursor:grab;color:var(--text3);font-size:calc(10px * var(--font-scale));margin-right:4px" title="Drag to reorder">⠿</span><input class="sched-name-input" value="${_escapeHtml(_pawnDisplayName(p, ''))}" oninput="App.renameNickname('${p.id}', this.value)">${isNightOwl ? '<span style="font-size:calc(9px * var(--font-scale));color:var(--accent);margin-left:4px" title="Night Owl">NO</span>' : ''}${uvLvl >= 1 ? '<span style="font-size:calc(9px * var(--font-scale));color:var(--accent);margin-left:4px" title="'+(uvLvl===2?'Intense':'Mild')+' UV Sensitivity -schedule for night work">UV</span>' : ''}${p.downed ? '<span style="font-size:calc(9px * var(--font-scale));color:var(--p4-txt);font-weight:800;margin-left:4px" title="Downed, incapacitated in bed (from the save import). The game ignores their schedule and no jobs can be assigned until they recover.">DOWN</span>' : ''}</td>${sched.map((type, hour) => { const t = (Number.isFinite(type) && type >= 0 && type < types.length) ? type : 0; return `<td class="sched-td-cell" onmousedown="App._schedPaintStart('${p.id}',${hour},event)" onmouseover="App._schedPaintOver('${p.id}',${hour})" oncontextmenu="event.preventDefault()" title="${_escapeHtml(_pawnDisplayName(p, '?'))} ${hour}:00 - ${_escapeHtml(types[t]||'?')}" style="background:${displayColors[t]}">${this._schedMarker(t)}</td>`; }).join('')}</tr>`; } catch(err) { console.warn('Sched render error for pawn', p?.id, err); return `<tr><td class="sched-td-name" style="color:var(--p4-txt)">! ${_escapeHtml(_pawnDisplayName(p, '?'))}</td>${Array(24).fill('<td></td>').join('')}</tr>`; } }).join('')}
+              ${filteredPawns.map(p => { try { const isNightOwl = (p.traits||[]).includes('night_owl'); const xeno = this.getXeno(p.xenotype); const uvLvl = xeno.uvSensitivity||0; const sched = Array.isArray(p.schedule) && p.schedule.length===24 ? p.schedule : Array(24).fill(0); const pidAttr = _escapeHtml(p.id); return `
+                <tr class="sched-row" data-sched-row-pid="${pidAttr}" draggable="true" ondragstart="App.handleTableDragStart(event, this.dataset.schedRowPid)" ondragover="App.handleTableDragOver(event)" ondragleave="App.handleTableDragLeave(event)" ondrop="App.handleTableDrop(event, this.dataset.schedRowPid)" ondragend="App.handleTableDragEnd(event)"><td class="sched-td-name"><span style="cursor:grab;color:var(--text3);font-size:calc(10px * var(--font-scale));margin-right:4px" title="Drag to reorder">⠿</span><input class="sched-name-input" value="${_escapeHtml(_pawnDisplayName(p, ''))}" data-pid="${pidAttr}" oninput="App.renameNickname(this.dataset.pid, this.value)">${isNightOwl ? '<span style="font-size:calc(9px * var(--font-scale));color:var(--accent);margin-left:4px" title="Night Owl">NO</span>' : ''}${uvLvl >= 1 ? '<span style="font-size:calc(9px * var(--font-scale));color:var(--accent);margin-left:4px" title="'+(uvLvl===2?'Intense':'Mild')+' UV Sensitivity - schedule for night work">UV</span>' : ''}${p.downed ? '<span style="font-size:calc(9px * var(--font-scale));color:var(--p4-txt);font-weight:800;margin-left:4px" title="Downed, incapacitated in bed (from the save import). The game ignores their schedule and no jobs can be assigned until they recover.">DOWN</span>' : ''}</td>${sched.map((type, hour) => { const t = (Number.isFinite(type) && type >= 0 && type < types.length) ? type : 0; return `<td class="sched-td-cell" data-sched-pid="${pidAttr}" data-sched-hour="${hour}" onmousedown="App._schedPaintStart(this.dataset.schedPid,${hour},event)" onmouseover="App._schedPaintOver(this.dataset.schedPid,${hour})" oncontextmenu="event.preventDefault()" title="${_escapeHtml(_pawnDisplayName(p, '?'))} ${hour}:00 - ${_escapeHtml(types[t]||'?')}" style="background:${displayColors[t]}">${this._schedMarker(t)}</td>`; }).join('')}</tr>`; } catch(err) { console.warn('Sched render error for pawn', p?.id, err); return `<tr><td class="sched-td-name" style="color:var(--p4-txt)">! ${_escapeHtml(_pawnDisplayName(p, '?'))}</td>${Array(24).fill('<td></td>').join('')}</tr>`; } }).join('')}
               <tr class="sched-row-actives">
                 <td class="sched-td-name" style="color:var(--accent)" title="Active pawns per hour - shows how many colonists are awake and working at each hour">Active</td>
                 ${hourlyCoverage.map(count => {

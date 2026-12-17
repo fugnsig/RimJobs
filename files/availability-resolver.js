@@ -141,11 +141,13 @@ const AvailabilityResolver = (() => {
   }
 
   function currentCondition(effect, bodyEvidence) {
-    if (effect.confidence === 'unknown') return 'unknown';
     if (!effect.when) {
-      return effect.scope === 'current' || effect.scope === 'currentOnly'
-        || effect.persistence === 'temporary' ? 'applies' : 'structuralOnly';
+      const isCurrent = effect.scope === 'current' || effect.scope === 'currentOnly'
+        || effect.persistence === 'temporary';
+      if (!isCurrent) return 'structuralOnly';
+      return effect.confidence === 'unknown' ? 'unknown' : 'applies';
     }
+    if (effect.confidence === 'unknown') return 'unknown';
     if (effect.when.kind !== 'hediffSeverity') return 'unknown';
     const observations = (bodyEvidence || []).filter(item => item.kind === 'hediff'
       && item.hediffDef === effect.when.hediffDef);

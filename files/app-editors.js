@@ -24,6 +24,7 @@ Object.assign(App, {
       // Group genes by category
       const categories = typeof GENE_CATEGORIES !== 'undefined' ? GENE_CATEGORIES : [...new Set(allGenes.map(g => g.category || 'Other'))];
 
+      const xIdAttr = _escapeHtml(xId);
       body.innerHTML = `
         <div style="display:flex; align-items:center; gap:12px; margin-bottom:16px">
           <button class="btn btn-sm" onclick="App.openXenoEditor('list')" style="flex-shrink:0">Back</button>
@@ -34,13 +35,13 @@ Object.assign(App, {
         <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; margin-bottom:16px">
           <div>
             <label class="settings-label" style="font-size:var(--f-xs)">Name</label>
-            <input type="text" class="skill-input" style="width:100%" value="${_escapeHtml(x.label)}" oninput="App.state.customXenotypes['${xId}'].label=this.value; App.triggerAutoSave()">
+            <input type="text" class="skill-input" style="width:100%" value="${_escapeHtml(x.label)}" data-xid="${xIdAttr}" oninput="App._setCustomField('customXenotypes', this.dataset.xid, 'label', this.value)">
           </div>
           <div>
-            <label class="settings-label" style="font-size:var(--f-xs)">Color</label>
-            <input type="color" value="${_safeColor(x.color)}" style="width:100%; height:30px; border:none; cursor:pointer; background:transparent" onchange="App.state.customXenotypes['${xId}'].color=this.value; App.triggerAutoSave()">
+            <label class="settings-label" style="font-size:var(--f-xs)">Colour</label>
+            <input type="color" value="${_safeColor(x.color)}" style="width:100%; height:30px; border:none; cursor:pointer; background:transparent" data-xid="${xIdAttr}" onchange="App._setCustomField('customXenotypes', this.dataset.xid, 'color', this.value)">
           </div>
-          ${_modInput(x.modSource, "App.state.customXenotypes['"+xId+"']")}
+          ${_modInput(x.modSource, 'customXenotypes', xId)}
         </div>
 
         <div class="section-title section-title--sm">Skill Modifiers</div>
@@ -50,7 +51,7 @@ Object.assign(App, {
             return `<div style="display:flex; align-items:center; gap:4px; background:var(--surface2); padding:4px 8px; border-radius:6px">
               <span style="font-size:var(--f-xs); flex:1; color:var(--text2)">${s.short}</span>
               <input type="number" class="skill-input" style="width:50px; text-align:center; font-size:var(--f-xs)" value="${val}"
-                onchange="App._setXenoSkillMod('${xId}','${s.id}',this.value)">
+                data-xid="${xIdAttr}" onchange="App._setXenoSkillMod(this.dataset.xid,'${s.id}',this.value)">
             </div>`;
           }).join('')}
         </div>
@@ -60,7 +61,7 @@ Object.assign(App, {
           ${INCAP_OPTIONS.map(ic => {
             const active = (x.incapable || []).includes(ic.id);
             return `<button class="btn btn-sm ${active ? 'btn-danger' : ''}" style="font-size:var(--f-xs)"
-              onclick="App._toggleXenoIncap('${xId}','${ic.id}')">${_escapeHtml(ic.label)}${active ? ' ✕' : ''}</button>`;
+              data-xid="${xIdAttr}" data-ic="${_escapeHtml(ic.id)}" onclick="App._toggleXenoIncap(this.dataset.xid,this.dataset.ic)">${_escapeHtml(ic.label)}${active ? ' ✕' : ''}</button>`;
           }).join('')}
         </div>
 
@@ -79,7 +80,7 @@ Object.assign(App, {
                   if (g.workSpeed) effectStr.push('Work:'+(g.workSpeed>0?'+':'')+(g.workSpeed*100).toFixed(0)+'%');
                   if (g.incapable) effectStr.push('Incap:'+g.incapable.join(','));
                   return `<button class="btn btn-sm ${on ? 'btn-accent' : ''}" style="font-size:calc(10px * var(--font-scale)); padding:2px 6px"
-                    onclick="App._toggleXenoGene('${xId}','${g.id}')"
+                    data-xid="${xIdAttr}" data-gid="${_escapeHtml(g.id)}" onclick="App._toggleXenoGene(this.dataset.xid,this.dataset.gid)"
                     title="${_escapeHtml(g.description + (effectStr.length ? ' ['+effectStr.join(', ')+']' : ''))}">${_escapeHtml(g.label)}</button>`;
                 }).join('')}
               </div>
@@ -119,10 +120,11 @@ Object.assign(App, {
             const st = overridden ? 'opacity:0.5;color:var(--text3)' : this._geneTintStyle(g);
             return `<span style="${st}">${lbl}</span>`;
           }).join(', ')}</span></div>` : '';
+          const idAttr = _escapeHtml(id);
           const detailPanel = `
             <div style="display:${isExpanded?'block':'none'}; margin-top:8px; padding:8px 10px; background:var(--surface); border-radius:6px; font-size:var(--f-xs); color:var(--text2)">
               ${x.notes ? `<div style="margin-bottom:6px; font-style:italic; color:var(--text3)">${_escapeHtml(x.notes)}</div>` : ''}
-              ${skillEntries.length ? `<div style="margin-bottom:6px"><span style="font-weight:600; color:var(--text)">Skill Mods:</span> ${skillEntries.map(([k,v])=>`<span style="color:${v>0?'var(--ok-txt)':'var(--p4-txt)'}; font-weight:600">${k}:${v>0?'+':''}${v}</span>`).join(' &nbsp;')}</div>` : '<div style="margin-bottom:6px; color:var(--text3)">No skill modifiers</div>'}
+              ${skillEntries.length ? `<div style="margin-bottom:6px"><span style="font-weight:600; color:var(--text)">Skill Mods:</span> ${skillEntries.map(([k,v])=>`<span style="color:${Number(v)>0?'var(--ok-txt)':'var(--p4-txt)'}; font-weight:600">${_escapeHtml(k)}:${Number(v)>0?'+':''}${_escapeHtml(v)}</span>`).join(' &nbsp;')}</div>` : '<div style="margin-bottom:6px; color:var(--text3)">No skill modifiers</div>'}
               ${passionStr ? `<div style="margin-bottom:6px"><span style="font-weight:600; color:var(--text)">Passions:</span> <span style="color:var(--accent)">${_escapeHtml(passionStr)}</span></div>` : ''}
               ${incapStr ? `<div style="margin-bottom:6px"><span style="font-weight:600; color:var(--text)">Incapable:</span> <span style="color:var(--p4-txt)">${_escapeHtml(incapStr)}</span></div>` : ''}
               ${uvLabel ? `<div style="margin-bottom:6px"><span style="font-weight:600; color:var(--text)">UV Sensitivity:</span> <span style="color:#f5a623">${uvLabel}</span></div>` : ''}
@@ -131,13 +133,13 @@ Object.assign(App, {
           return `
           <div style="background:var(--surface2); padding:8px 12px; border-radius:8px; border-left:3px solid ${_safeColor(x.color)}">
             <div style="display:flex; align-items:center; gap:8px">
-              <button class="collapse-btn" onclick="App._togglePresetXeno('${id}')" style="font-size:10px; width:18px; height:18px; padding:0; flex-shrink:0; display:flex; align-items:center; justify-content:center; border-radius:4px; background:var(--surface3); border:none; color:var(--text2); cursor:pointer">${isExpanded ? '▼' : '▶'}</button>
+              <button class="collapse-btn" data-xid="${idAttr}" onclick="App._togglePresetXeno(this.dataset.xid)" style="font-size:10px; width:18px; height:18px; padding:0; flex-shrink:0; display:flex; align-items:center; justify-content:center; border-radius:4px; background:var(--surface3); border:none; color:var(--text2); cursor:pointer">${isExpanded ? '▼' : '▶'}</button>
               <div style="flex:1">
                 <div style="font-weight:700">${_escapeHtml(x.label)}${_modBadge(x)}</div>
                 <div style="font-size:var(--f-xs); color:var(--text3)">${_escapeHtml(skillStr)}${geneCount ? ' | '+geneCount+' gene'+(geneCount>1?'s':'') : ''}</div>
               </div>
-              ${isCustom ? `<button class="btn btn-sm" onclick="App.openXenoEditor('${id}')">Edit</button>
-              <button class="pawn-del" onclick="App.deleteCustomXeno('${id}')">&times;</button>` : ''}
+              ${isCustom ? `<button class="btn btn-sm" data-xid="${idAttr}" onclick="App.openXenoEditor(this.dataset.xid)">Edit</button>
+              <button class="pawn-del" data-xid="${idAttr}" onclick="App.deleteCustomXeno(this.dataset.xid)">&times;</button>` : ''}
             </div>
             ${detailPanel}
           </div>`;
@@ -892,6 +894,7 @@ Object.assign(App, {
       const t = this.state.customTraits[tId];
       if (!t) { this._traitEditorView = 'list'; this.openTraitEditor(); return; }
 
+      const tIdAttr = _escapeHtml(tId);
       body.innerHTML = `
         <div style="display:flex; align-items:center; gap:12px; margin-bottom:16px">
           <button class="btn btn-sm" onclick="App.openTraitEditor('list')" style="flex-shrink:0">Back</button>
@@ -901,13 +904,13 @@ Object.assign(App, {
         <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; margin-bottom:16px">
           <div>
             <label class="settings-label" style="font-size:var(--f-xs)">Name</label>
-            <input type="text" class="skill-input" style="width:100%" value="${_escapeHtml(t.label)}" oninput="App.state.customTraits['${tId}'].label=this.value; App.triggerAutoSave()">
+            <input type="text" class="skill-input" style="width:100%" value="${_escapeHtml(t.label)}" data-tid="${tIdAttr}" oninput="App._setCustomField('customTraits', this.dataset.tid, 'label', this.value)">
           </div>
           <div>
             <label class="settings-label" style="font-size:var(--f-xs)">Description</label>
-            <input type="text" class="skill-input" style="width:100%" value="${_escapeHtml(t.description || '')}" oninput="App.state.customTraits['${tId}'].description=this.value; App.triggerAutoSave()">
+            <input type="text" class="skill-input" style="width:100%" value="${_escapeHtml(t.description || '')}" data-tid="${tIdAttr}" oninput="App._setCustomField('customTraits', this.dataset.tid, 'description', this.value)">
           </div>
-          ${_modInput(t.modSource, "App.state.customTraits['"+tId+"']")}
+          ${_modInput(t.modSource, 'customTraits', tId)}
         </div>
 
         <div class="section-title section-title--sm">Effect Values</div>
@@ -915,19 +918,19 @@ Object.assign(App, {
           <div>
             <label class="settings-label" style="font-size:var(--f-xs)">Work Speed</label>
             <input type="number" step="0.05" class="skill-input" style="width:100%; text-align:center" value="${t.workSpeed || 0}"
-              onchange="App.state.customTraits['${tId}'].workSpeed=parseFloat(this.value)||0; App.renderAll(); App.triggerAutoSave()">
+              data-tid="${tIdAttr}" onchange="App._setCustomField('customTraits', this.dataset.tid, 'workSpeed', parseFloat(this.value)||0, true)">
             <div style="font-size:calc(9px * var(--font-scale)); color:var(--text3); margin-top:2px">e.g. 0.35 = +35%</div>
           </div>
           <div>
             <label class="settings-label" style="font-size:var(--f-xs)">Learning Rate</label>
             <input type="number" step="0.05" class="skill-input" style="width:100%; text-align:center" value="${t.learningRate || 0}"
-              onchange="App.state.customTraits['${tId}'].learningRate=parseFloat(this.value)||0; App.triggerAutoSave()">
+              data-tid="${tIdAttr}" onchange="App._setCustomField('customTraits', this.dataset.tid, 'learningRate', parseFloat(this.value)||0)">
             <div style="font-size:calc(9px * var(--font-scale)); color:var(--text3); margin-top:2px">e.g. 0.75 = +75%</div>
           </div>
           <div>
             <label class="settings-label" style="font-size:var(--f-xs)">Break Threshold</label>
             <input type="number" step="0.01" class="skill-input" style="width:100%; text-align:center" value="${t.breakThreshold || 0}"
-              onchange="App.state.customTraits['${tId}'].breakThreshold=parseFloat(this.value)||0; App.renderAll(); App.triggerAutoSave()">
+              data-tid="${tIdAttr}" onchange="App._setCustomField('customTraits', this.dataset.tid, 'breakThreshold', parseFloat(this.value)||0, true)">
             <div style="font-size:calc(9px * var(--font-scale)); color:var(--text3); margin-top:2px">e.g. 0.08 = +8%</div>
           </div>
         </div>
@@ -939,7 +942,7 @@ Object.assign(App, {
             return `<div style="display:flex; align-items:center; gap:4px; background:var(--surface2); padding:4px 8px; border-radius:6px">
               <span style="font-size:var(--f-xs); flex:1; color:var(--text2)">${s.short}</span>
               <input type="number" class="skill-input" style="width:50px; text-align:center; font-size:var(--f-xs)" value="${val}"
-                onchange="App._setTraitSkillMod('${tId}','${s.id}',this.value)">
+                data-tid="${tIdAttr}" onchange="App._setTraitSkillMod(this.dataset.tid,'${s.id}',this.value)">
             </div>`;
           }).join('')}
         </div>
@@ -967,14 +970,15 @@ Object.assign(App, {
           const skillStr = Object.entries(t.skillMods||{}).map(([k,v])=>k+':'+(v>0?'+':'')+v).join(' ');
           if (skillStr) effectParts.push(skillStr);
           const desc = (typeof _cleanGrammarText === 'function') ? _cleanGrammarText(t.description) : t.description;
+          const tidAttr = _escapeHtml(t.id);
           return `
           <div style="display:flex; align-items:center; gap:8px; background:var(--surface2); padding:6px 10px; border-radius:6px">
             <div style="flex:1">
               <div style="font-weight:700; font-size:var(--f-sm)">${_escapeHtml(t.label)}${_modBadge(t)}</div>
-              <div style="font-size:var(--f-xs); color:var(--text3)">${_escapeHtml(desc)}${effectParts.length ? ' <span style="color:var(--accent)">['+effectParts.join(', ')+']</span>' : ''}</div>
+              <div style="font-size:var(--f-xs); color:var(--text3)">${_escapeHtml(desc)}${effectParts.length ? ' <span style="color:var(--accent)">['+_escapeHtml(effectParts.join(', '))+']</span>' : ''}</div>
             </div>
-            ${isCustom ? `<button class="btn btn-sm" onclick="App.openTraitEditor('${t.id}')">Edit</button>
-            <button class="pawn-del" onclick="App.deleteCustomTrait('${t.id}')">&times;</button>` : ''}
+            ${isCustom ? `<button class="btn btn-sm" data-tid="${tidAttr}" onclick="App.openTraitEditor(this.dataset.tid)">Edit</button>
+            <button class="pawn-del" data-tid="${tidAttr}" onclick="App.deleteCustomTrait(this.dataset.tid)">&times;</button>` : ''}
           </div>`;
         }).join('')}
       </div>

@@ -257,8 +257,57 @@ Object.assign(App, {
   // edits to each imported colonist's <thing> block, preserving the rest of the save
   // exactly. Output is always a NEW file (never overwrites the original).
 
-  // Locate a pawn's full <thing> block in the raw save text by loadID. Depth-aware so
-  // nested carried/inventory/equipment things don't end the block early.
+  // Minimal XML escaper/unescaper for lossless save write-back and display parsing.
+  _escapeXml(str) {
+    if (str == null) return '';
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&apos;');
+  },
+  _unescapeXml(str) {
+    if (str == null) return '';
+    return String(str)
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&apos;|&#39;/g, "'")
+      .replace(/&amp;/g, '&');
+  },
+
+  // Strip <carryTracker>...</carryTracker> subtrees (depth-aware) when reading a
+  // carrier pawn's own fields so carried corpses, animals, or downed colonists
+  // never pollute or shadow the carrier's health, skills, story, ideo, or genes.
+  _stripCarrySubtrees(xml) {
+    const text = String(xml || '');
+    if (!text.includes('<carryTracker')) return text;
+    let out = '';
+    let pos = 0;
+    const re = /<\/?carryTracker\b[^>]*>/g;
+    while (pos < text.length) {
+      const openIdx = text.indexOf('<carryTracker', pos);
+      if (openIdx < 0) { out += text.slice(pos); break; }
+      out += text.slice(pos, openIdx);
+      const gt = text.indexOf('>', openIdx);
+      if (gt < 0) { out += text.slice(openIdx); break; }
+      if (text[gt - 1] === '/') { pos = gt + 1; continue; }
+      re.lastIndex = gt + 1;
+      let depth = 1, m;
+      while ((m = re.exec(text)) !== null) {
+        if (m[0].startsWith('</')) { depth--; if (depth === 0) break; }
+        else if (!m[0].endsWith('/>')) depth++;
+      }
+      if (depth === 0 && m) pos = re.lastIndex;
+      else { out += text.slice(openIdx); break; }
+    }
+    return out;
+  },
+
+  // Locate a pawn's full <thing> or <li Class="Pawn"> block in the raw save text by
+  // loadID. Depth-aware so nested carried/inventory/equipment things don't end the
+  // block early, and strictly verifies that the matched block encloses idIdx.
   _locatePawnBlock(text, loadID) {
     const stripped = String(loadID || '').replace(/^Thing_/, '');
     if (!stripped) return null;
@@ -266,22 +315,47 @@ Object.assign(App, {
     let idIdx = -1;
     for (const c of cands) { const i = text.indexOf(c); if (i >= 0) { idIdx = i; break; } }
     if (idIdx < 0) return null;
-    const start = text.lastIndexOf('<thing ', idIdx);
-    if (start < 0) return null;
-    const re = /<\/?thing\b/g;
-    re.lastIndex = start;
-    let depth = 0, m, end = -1;
-    while ((m = re.exec(text)) !== null) {
-      if (m[0] === '</thing') {
-        depth--;
-        if (depth === 0) { const gt = text.indexOf('>', re.lastIndex); end = gt >= 0 ? gt + 1 : -1; break; }
-      } else {
+
+    // Walk backward from idIdx to find the nearest enclosing <thing ...> or <li ...>
+    // whose opening tag marks a Pawn block and whose balanced end is > idIdx.
+    const findEnd = (tagName, openStart) => {
+      const re = new RegExp('<\\/?' + tagName + '\\b', 'g');
+      re.lastIndex = openStart;
+      let depth = 0, m;
+      while ((m = re.exec(text)) !== null) {
         const gt = text.indexOf('>', re.lastIndex);
         if (gt < 0) break;
-        if (text[gt - 1] !== '/') depth++; // skip self-closing <thing .../>
+        if (m[0].startsWith('</')) {
+          depth--;
+          if (depth === 0) return gt + 1;
+        } else if (text[gt - 1] !== '/') {
+          depth++;
+        }
+        re.lastIndex = gt + 1;
       }
+      return -1;
+    };
+
+    let searchFrom = idIdx;
+    while (searchFrom >= 0) {
+      const tIdx = text.lastIndexOf('<thing ', searchFrom);
+      const lIdx = text.lastIndexOf('<li ', searchFrom);
+      const start = Math.max(tIdx, lIdx);
+      if (start < 0) return null;
+      const tagName = start === tIdx ? 'thing' : 'li';
+      const gt = text.indexOf('>', start);
+      if (gt >= 0 && text[gt - 1] !== '/') {
+        const openTag = text.slice(start, gt + 1);
+        const isPawnOpen = /Class="[^"]*Pawn[^"]*"/i.test(openTag)
+          || (tagName === 'thing' && !/Class="Corpse"/i.test(openTag));
+        if (isPawnOpen) {
+          const end = findEnd(tagName, start);
+          if (end > idIdx) return { start, end };
+        }
+      }
+      searchFrom = start - 1;
     }
-    return end > start ? { start, end } : null;
+    return null;
   },
 
   // Replace the first OR last match of a /g regex (and only that one). When a pawn is
@@ -297,7 +371,37 @@ Object.assign(App, {
   },
 
   _blockHasNestedPawn(block) {
-    return /<(?:thing|li) Class="Pawn">/.test(block.slice(50));
+    return /<(?:thing|li) Class="Pawn">|<innerPawn\b/.test(block.slice(50));
+  },
+
+  // Replace each top-level <li> in a list body using depth-aware spans so nested
+  // <li> elements (e.g. modded trait comps) never break matching or truncate XML.
+  _mapTopLevelLis(body, mapper) {
+    const re = /<li\b[^>]*?>|<\/li>/g;
+    let depth = 0, start = -1, lastOut = 0, m;
+    let out = '';
+    while ((m = re.exec(body)) !== null) {
+      if (m[0] === '</li>') {
+        if (depth > 0) {
+          depth--;
+          if (depth === 0 && start >= 0) {
+            out += body.slice(lastOut, start) + mapper(body.slice(start, re.lastIndex));
+            lastOut = re.lastIndex;
+            start = -1;
+          }
+        }
+      } else if (m[0].endsWith('/>')) {
+        if (depth === 0) {
+          out += body.slice(lastOut, m.index) + mapper(m[0]);
+          lastOut = re.lastIndex;
+        }
+      } else {
+        if (depth === 0) start = m.index;
+        depth++;
+      }
+    }
+    out += body.slice(lastOut);
+    return out;
   },
 
   // Split a list body into its TOP-LEVEL <li> elements, depth-aware so nested <li>s
@@ -471,7 +575,7 @@ Object.assign(App, {
     // parser). Anything after the list inside the tracker is left untouched.
     return this._replaceNthBlock(block, /(<skills>\s*<skills>)([\s\S]*?)(<\/skills>)/g, useLast, (m) => {
       const open = m[1], body = m[2], close = m[3];
-      const newBody = body.replace(/<li\b[^>]*>[\s\S]*?<\/li>/g, (li) => {
+      const newBody = this._mapTopLevelLis(body, (li) => {
         const def = (li.match(/<def>([^<]+)<\/def>/) || [])[1];
         if (!def) return li;
         // The app keys skills by an internal id (Shooting -> shoot, Intellectual ->
@@ -485,8 +589,8 @@ Object.assign(App, {
         const appLevel = Math.max(0, Math.min(20, parseInt(pawn.skills[sid], 10) || 0));
         let out = li;
         if (appLevel !== origLevel) {
-          if (/<level>[^<]*<\/level>/.test(out)) out = out.replace(/<level>[^<]*<\/level>/, `<level>${appLevel}</level>`);
-          else out = out.replace(/(<def>[^<]+<\/def>)/, `$1<level>${appLevel}</level>`);
+          if (/<level>[^<]*<\/level>/.test(out)) out = out.replace(/<level>[^<]*<\/level>/, () => `<level>${appLevel}</level>`);
+          else out = out.replace(/(<def>[^<]+<\/def>)/, (d) => `${d}<level>${appLevel}</level>`);
         }
         // Passion. When the pawn carries an explicit raw passion string (passionDefs),
         // diff that string directly so modded VSE passions (e.g. AS_CompetitivePassion)
@@ -497,12 +601,13 @@ Object.assign(App, {
           const wantStr = pawn.passionDefs[sid];
           const norm = (s) => (!s || s === 'None') ? '' : s; // None / absent are equivalent
           if (norm(wantStr) !== norm(origPassStr)) {
+            const safeWant = this._escapeXml(wantStr);
             if (/<passion>[^<]*<\/passion>/.test(out)) {
-              out = norm(wantStr) ? out.replace(/<passion>[^<]*<\/passion>/, `<passion>${wantStr}</passion>`)
+              out = norm(wantStr) ? out.replace(/<passion>[^<]*<\/passion>/, () => `<passion>${safeWant}</passion>`)
                                   : out.replace(/\s*<passion>[^<]*<\/passion>/, '');
             } else if (norm(wantStr)) {
-              if (/<level>[^<]*<\/level>/.test(out)) out = out.replace(/(<level>[^<]*<\/level>)/, `$1<passion>${wantStr}</passion>`);
-              else out = out.replace(/(<def>[^<]+<\/def>)/, `$1<passion>${wantStr}</passion>`);
+              if (/<level>[^<]*<\/level>/.test(out)) out = out.replace(/(<level>[^<]*<\/level>)/, (lv) => `${lv}<passion>${safeWant}</passion>`);
+              else out = out.replace(/(<def>[^<]+<\/def>)/, (d) => `${d}<passion>${safeWant}</passion>`);
             }
           }
         } else {
@@ -511,11 +616,11 @@ Object.assign(App, {
           if (appBucket !== origBucket) {
             const pasName = appBucket === 2 ? 'Major' : appBucket === 1 ? 'Minor' : '';
             if (/<passion>[^<]*<\/passion>/.test(out)) {
-              out = pasName ? out.replace(/<passion>[^<]*<\/passion>/, `<passion>${pasName}</passion>`)
+              out = pasName ? out.replace(/<passion>[^<]*<\/passion>/, () => `<passion>${pasName}</passion>`)
                             : out.replace(/\s*<passion>[^<]*<\/passion>/, '');
             } else if (pasName) {
-              if (/<level>[^<]*<\/level>/.test(out)) out = out.replace(/(<level>[^<]*<\/level>)/, `$1<passion>${pasName}</passion>`);
-              else out = out.replace(/(<def>[^<]+<\/def>)/, `$1<passion>${pasName}</passion>`);
+              if (/<level>[^<]*<\/level>/.test(out)) out = out.replace(/(<level>[^<]*<\/level>)/, (lv) => `${lv}<passion>${pasName}</passion>`);
+              else out = out.replace(/(<def>[^<]+<\/def>)/, (d) => `${d}<passion>${pasName}</passion>`);
             }
           }
         }
@@ -538,43 +643,62 @@ Object.assign(App, {
     const useLast = this._blockHasNestedPawn(block);
 
     const editList = (open, body, close) => {
-      // Drop removed traits (match by def + degree; absent <degree> means 0).
-      let newBody = body.replace(/<li\b[^>]*>[\s\S]*?<\/li>/g, (li) => {
+      // Drop removed traits using depth-aware top-level <li> boundaries.
+      let newBody = this._mapTopLevelLis(body, (li) => {
         const def = (li.match(/<def>([^<]+)<\/def>/) || [])[1];
         if (!def) return li;
         const dm = li.match(/<degree>(-?\d+)<\/degree>/);
         const deg = dm ? parseInt(dm[1], 10) : 0;
-        return removes.some(r => r.def === def && (parseInt(r.degree, 10) || 0) === deg) ? '' : li;
+        return removes.some(r => r && r.def === def && (parseInt(r.degree, 10) || 0) === deg) ? '' : li;
       });
       // Append added traits, skipping any that already exist (def + degree).
       for (const a of adds) {
         if (!a || !a.def) continue;
         const deg = parseInt(a.degree, 10) || 0;
-        const existsRe = new RegExp(`<def>${a.def.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\$&')}</def>`);
-        if (existsRe.test(newBody)) {
-          const present = (newBody.match(/<li\b[^>]*>[\s\S]*?<\/li>/g) || []).some(li => {
-            const d = (li.match(/<def>([^<]+)<\/def>/) || [])[1];
-            const dm = li.match(/<degree>(-?\d+)<\/degree>/);
-            return d === a.def && (dm ? parseInt(dm[1], 10) : 0) === deg;
-          });
-          if (present) continue;
-        }
-        newBody += `<li><def>${a.def}</def>${deg ? `<degree>${deg}</degree>` : ''}</li>`;
+        const escDef = this._escapeXml(a.def);
+        const present = this._topLevelLis(newBody).some(li => {
+          const d = (li.match(/<def>([^<]+)<\/def>/) || [])[1];
+          const dm = li.match(/<degree>(-?\d+)<\/degree>/);
+          return (d === a.def || d === escDef) && (dm ? parseInt(dm[1], 10) : 0) === deg;
+        });
+        if (present) continue;
+        newBody += `<li><def>${escDef}</def>${deg ? `<degree>${deg}</degree>` : ''}</li>`;
       }
       return open + newBody + close;
     };
 
-    // Populated <allTraits>...</allTraits>.
-    if (/<allTraits>[\s\S]*?<\/allTraits>/.test(block)) {
-      return this._replaceNthBlock(block, /(<allTraits>)([\s\S]*?)(<\/allTraits>)/g, useLast,
-        (m) => editList(m[1], m[2], m[3]));
+    // Match populated and self-closing <allTraits> in one combined pass so a carrier
+    // pawn with an empty <allTraits /> does not edit a carried pawn's traits instead.
+    return this._replaceNthBlock(block, /<allTraits(?:\s*\/>|>([\s\S]*?)<\/allTraits>)/g, useLast, (m) => {
+      if (m[1] === undefined) {
+        return adds.length ? editList('<allTraits>', '', '</allTraits>') : m[0];
+      }
+      return editList('<allTraits>', m[1], '</allTraits>');
+    });
+  },
+
+  _carryTrackerRanges(block) {
+    const text = String(block || '');
+    const ranges = [];
+    if (!text.includes('<carryTracker')) return ranges;
+    const re = /<\/?carryTracker\b[^>]*>/g;
+    let pos = 0;
+    while (pos < text.length) {
+      const openIdx = text.indexOf('<carryTracker', pos);
+      if (openIdx < 0) break;
+      const gt = text.indexOf('>', openIdx);
+      if (gt < 0) break;
+      if (text[gt - 1] === '/') { ranges.push([openIdx, gt + 1]); pos = gt + 1; continue; }
+      re.lastIndex = gt + 1;
+      let depth = 1, m;
+      while ((m = re.exec(text)) !== null) {
+        if (m[0].startsWith('</')) { depth--; if (depth === 0) break; }
+        else if (!m[0].endsWith('/>')) depth++;
+      }
+      if (depth === 0 && m) { ranges.push([openIdx, re.lastIndex]); pos = re.lastIndex; }
+      else break;
     }
-    // Empty self-closed <allTraits /> - only matters if we are adding.
-    if (adds.length && /<allTraits\s*\/>/.test(block)) {
-      return this._replaceNthBlock(block, /<allTraits\s*\/>/g, useLast,
-        () => editList('<allTraits>', '', '</allTraits>'));
-    }
-    return block;
+    return ranges;
   },
 
   // Set the pawn's ideology certainty (0..1) in its ideo tracker. Diffs against the file
@@ -583,19 +707,23 @@ Object.assign(App, {
   _applyIdeoCertaintyToBlock(block, pawn) {
     if (typeof pawn.ideoCertainty !== 'number' || !isFinite(pawn.ideoCertainty)) return block;
     const appPct = Math.max(0, Math.min(100, Math.round(pawn.ideoCertainty * 100)));
-    // The importer reads certainty from the FIRST ideo tracker (a plain .match), so the
-    // writer must edit that same one or the model and the file would disagree.
-    return this._replaceNthBlock(block, /(<ideo>\s*<ideo>Ideo_\d+<\/ideo>)([\s\S]*?)(<\/ideo>)/g, false, (m) => {
-      const head = m[1], body = m[2], tail = m[3];
-      const cm = body.match(/<certainty>([\d.]+)<\/certainty>/);
-      const origPct = cm ? Math.round(parseFloat(cm[1]) * 100) : null;
-      if (origPct !== null && origPct === appPct) return m[0]; // unchanged - leave exact float
-      const val = String(appPct / 100);
-      const newBody = cm
-        ? body.replace(/<certainty>[\d.]+<\/certainty>/, `<certainty>${val}</certainty>`)
-        : `<certainty>${val}</certainty>` + body; // insert right after the ideo reference
-      return head + newBody + tail;
-    });
+    const re = /(<ideo>\s*<ideo>Ideo_\d+<\/ideo>)([\s\S]*?)(<\/ideo>)/g;
+    const matches = [...block.matchAll(re)];
+    if (!matches.length) return block;
+    const carryRanges = this._carryTrackerRanges(block);
+    const outsideCarry = matches.filter(m => !carryRanges.some(([s, e]) => m.index >= s && m.index < e));
+    const m = outsideCarry.length ? outsideCarry[0] : matches[0];
+    const head = m[1], body = m[2], tail = m[3];
+    const certRe = /<certainty>([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)<\/certainty>/;
+    const cm = body.match(certRe);
+    const origPct = cm ? Math.round(parseFloat(cm[1]) * 100) : null;
+    if (origPct !== null && origPct === appPct) return block; // unchanged - leave exact float
+    const val = String(appPct / 100);
+    const newBody = cm
+      ? body.replace(certRe, () => `<certainty>${val}</certainty>`)
+      : `<certainty>${val}</certainty>` + body; // insert right after the ideo reference
+    const start = m.index, end = start + m[0].length;
+    return block.slice(0, start) + head + newBody + tail + block.slice(end);
   },
 
   // Apply hediff (health) edits to a pawn block.
@@ -604,7 +732,8 @@ Object.assign(App, {
   // even though hediffs nest comps). Everything not named is left byte-for-byte (mod-safe).
   _applyHediffEditsToBlock(block, ops) {
     if (!ops) return block;
-    const removeSet = new Set((ops.remove || []).map(Number));
+    const removeList = Array.isArray(ops.remove) ? ops.remove : [];
+    const removeSet = new Set(removeList.map(Number).filter(Number.isInteger));
     const adds = Array.isArray(ops.add) ? ops.add : [];
     if (!removeSet.size && !adds.length) return block;
     const useLast = this._blockHasNestedPawn(block);
@@ -615,24 +744,24 @@ Object.assign(App, {
       let additions = '';
       for (const a of adds) {
         if (!a || !a.def) continue;
-        const cls = a.hediffClass || 'Hediff_Injury';
-        const part = (a.partIdx != null && a.partIdx >= 0)
-          ? `<part><body>${a.body || 'Human'}</body><index>${a.partIdx}</index></part>` : '';
-        const sev = (a.severity != null && isFinite(a.severity)) ? `<severity>${a.severity}</severity>` : '';
-        additions += `<li Class="${cls}"><def>${a.def}</def>${part}${sev}</li>`;
+        const cls = this._escapeXml(a.hediffClass || 'Hediff_Injury');
+        const bodyName = this._escapeXml(a.body || 'Human');
+        const defXml = this._escapeXml(a.def);
+        const part = (typeof a.partIdx === 'number' && Number.isInteger(a.partIdx) && a.partIdx >= 0)
+          ? `<part><body>${bodyName}</body><index>${a.partIdx}</index></part>` : '';
+        const sev = (typeof a.severity === 'number' && Number.isFinite(a.severity))
+          ? `<severity>${a.severity}</severity>` : '';
+        additions += `<li Class="${cls}"><def>${defXml}</def>${part}${sev}</li>`;
       }
       return open + kept.join('') + additions + close;
     };
 
-    if (/<hediffs>[\s\S]*?<\/hediffs>/.test(block)) {
-      return this._replaceNthBlock(block, /(<hediffs>)([\s\S]*?)(<\/hediffs>)/g, useLast,
-        (m) => editList(m[1], m[2], m[3]));
-    }
-    if (adds.length && /<hediffs\s*\/>/.test(block)) {
-      return this._replaceNthBlock(block, /<hediffs\s*\/>/g, useLast,
-        () => editList('<hediffs>', '', '</hediffs>'));
-    }
-    return block;
+    return this._replaceNthBlock(block, /<hediffs(?:\s*\/>|>([\s\S]*?)<\/hediffs>)/g, useLast, (m) => {
+      if (m[1] === undefined) {
+        return adds.length ? editList('<hediffs>', '', '</hediffs>') : m[0];
+      }
+      return editList('<hediffs>', m[1], '</hediffs>');
+    });
   },
 
   // Apply relationship add/remove ops to a pawn's <directRelations>. Each relation is a
@@ -648,31 +777,32 @@ Object.assign(App, {
     const useLast = this._blockHasNestedPawn(block);
 
     const editList = (open, body, close) => {
-      let newBody = body.replace(/<li\b[^>]*>[\s\S]*?<\/li>/g, (li) => {
+      let newBody = this._mapTopLevelLis(body, (li) => {
         const def = (li.match(/<def>([^<]+)<\/def>/) || [])[1];
         const other = (li.match(/<otherPawn>([^<]+)<\/otherPawn>/) || [])[1];
-        return removes.some(r => r.def === def && r.otherPawn === other) ? '' : li;
+        return removes.some(r => r && r.def === def && r.otherPawn === other) ? '' : li;
       });
       for (const a of adds) {
         if (!a || !a.def || !a.otherPawn) continue;
-        const present = (newBody.match(/<li\b[^>]*>[\s\S]*?<\/li>/g) || []).some(li =>
-          (li.match(/<def>([^<]+)<\/def>/) || [])[1] === a.def &&
-          (li.match(/<otherPawn>([^<]+)<\/otherPawn>/) || [])[1] === a.otherPawn);
+        const escDef = this._escapeXml(a.def);
+        const escOther = this._escapeXml(a.otherPawn);
+        const present = this._topLevelLis(newBody).some(li => {
+          const d = (li.match(/<def>([^<]+)<\/def>/) || [])[1];
+          const o = (li.match(/<otherPawn>([^<]+)<\/otherPawn>/) || [])[1];
+          return (d === a.def || d === escDef) && (o === a.otherPawn || o === escOther);
+        });
         if (present) continue;
-        newBody += `<li><def>${a.def}</def><otherPawn>${a.otherPawn}</otherPawn></li>`;
+        newBody += `<li><def>${escDef}</def><otherPawn>${escOther}</otherPawn></li>`;
       }
       return open + newBody + close;
     };
 
-    if (/<directRelations>[\s\S]*?<\/directRelations>/.test(block)) {
-      return this._replaceNthBlock(block, /(<directRelations>)([\s\S]*?)(<\/directRelations>)/g, useLast,
-        (m) => editList(m[1], m[2], m[3]));
-    }
-    if (adds.length && /<directRelations\s*\/>/.test(block)) {
-      return this._replaceNthBlock(block, /<directRelations\s*\/>/g, useLast,
-        () => editList('<directRelations>', '', '</directRelations>'));
-    }
-    return block;
+    return this._replaceNthBlock(block, /<directRelations(?:\s*\/>|>([\s\S]*?)<\/directRelations>)/g, useLast, (m) => {
+      if (m[1] === undefined) {
+        return adds.length ? editList('<directRelations>', '', '</directRelations>') : m[0];
+      }
+      return editList('<directRelations>', m[1], '</directRelations>');
+    });
   },
 
   // Build the full edited save text from the original. Returns { text, count, notFound }.
@@ -710,13 +840,18 @@ Object.assign(App, {
     }
 
     const expectedBytes = Math.max(0, Number(descriptor.bytes) || 0);
+    const expectedMeta = (expectedBytes || Number.isFinite(descriptor.mtimeMs))
+      ? { bytes: expectedBytes || undefined, mtimeMs: descriptor.mtimeMs }
+      : undefined;
     const decoder = new TextDecoder('utf-8');
     const chunks = [];
     const chunkBytes = 1024 * 1024;
     let offset = 0;
     let nextProgress = 0.25;
     while (!expectedBytes || offset < expectedBytes) {
-      const result = await window.overlay.readSaveFileChunk(descriptor.filePath, offset, chunkBytes);
+      const result = expectedMeta
+        ? await window.overlay.readSaveFileChunk(descriptor.filePath, offset, chunkBytes, expectedMeta)
+        : await window.overlay.readSaveFileChunk(descriptor.filePath, offset, chunkBytes);
       if (!result || result.error) throw new Error((result && result.error) || 'Save read failed');
       const raw = result.data;
       const bytes = raw instanceof Uint8Array
@@ -744,44 +879,52 @@ Object.assign(App, {
     if (!window.overlay?.readSaveFile || !window.overlay?.exportEditedSave) {
       this.toast('Save export requires the desktop app.'); return;
     }
+    if (this._acquireIO && !this._acquireIO('Save export')) return;
     this.toast('Building edited save...');
-    let original;
     try {
-      const res = await window.overlay.readSaveFile(sourcePath);
-      if (!res || res.error) { this.toast('Could not read the original save. Has it moved or been deleted?'); return; }
-      original = await this._readSaveText(res);
-    } catch (e) { this.toast('Failed to read the original save: ' + (e.message || 'error')); return; }
+      let original;
+      try {
+        const res = await window.overlay.readSaveFile(sourcePath);
+        if (!res || res.error) { this.toast('Could not read the original save. Has it moved or been deleted?'); return; }
+        original = await this._readSaveText(res);
+      } catch (e) { this.toast('Failed to read the original save: ' + (e.message || 'error')); return; }
 
-    let built;
-    await new Promise(r => setTimeout(r, 0)); // let the toast paint before the sync build
-    try { built = this.buildEditedSaveText(original); }
-    catch (e) { this.toast('Failed to build edited save: ' + (e.message || 'error')); return; }
+      let built;
+      await new Promise(r => setTimeout(r, 0)); // let the toast paint before the sync build
+      try { built = this.buildEditedSaveText(original); }
+      catch (e) { this.toast('Failed to build edited save: ' + (e.message || 'error')); return; }
 
-    // Integrity net: our value-only edits must never change the <thing> tag balance.
-    const openA = (original.match(/<thing\b/g) || []).length;
-    const closeA = (original.match(/<\/thing>/g) || []).length;
-    const openB = (built.text.match(/<thing\b/g) || []).length;
-    const closeB = (built.text.match(/<\/thing>/g) || []).length;
-    if (openB !== openA || closeB !== closeA) {
-      this.toast('Aborted: edited save failed a structure check. No file was written.');
-      return;
-    }
+      // Integrity net: our edits must preserve <thing> and <li> balance.
+      const openA = (original.match(/<thing\b/g) || []).length;
+      const closeA = (original.match(/<\/thing>/g) || []).length;
+      const openB = (built.text.match(/<thing\b/g) || []).length;
+      const closeB = (built.text.match(/<\/thing>/g) || []).length;
+      const liOpenB = (built.text.match(/<li\b(?![^>]*\/>)/g) || []).length;
+      const liCloseB = (built.text.match(/<\/li>/g) || []).length;
+      original = null; // drop raw source text before dialog & IPC
+      if (openB !== openA || closeB !== closeA || liOpenB !== liCloseB) {
+        this.toast('Aborted: edited save failed a structure check. No file was written.');
+        return;
+      }
 
-    const base = sourcePath.split(/[/\\]/).pop().replace(/\.rws$/i, '');
-    let out;
-    try { out = await window.overlay.exportEditedSave(base + '_rimjobs', built.text, sourcePath); }
-    catch (e) { this.toast('Export failed: ' + (e.message || 'error')); return; }
-    if (!out) return; // user cancelled the save dialog
-    if (out.ok) {
-      const fn = (out.filePath || '').split(/[/\\]/).pop();
-      let msg = `Saved ${built.count} edited pawn(s) to "${fn}". Load it in RimWorld.`;
-      const extras = [];
-      if (built.skippedLocal) extras.push(`${built.skippedLocal} pawn(s) created in RimJobs were skipped - only colonists imported from this save can be written back`);
-      if (built.notFound && built.notFound.length) extras.push(`${built.notFound.length} imported pawn(s) were not found in the file (it may be a different save)`);
-      if (extras.length) msg += ' Note: ' + extras.join('; ') + '.';
-      this.toast(msg);
-    } else {
-      this.toast('Export failed: ' + (out.error || 'unknown'));
+      const base = sourcePath.split(/[/\\]/).pop().replace(/\.rws$/i, '');
+      let out;
+      try { out = await window.overlay.exportEditedSave(base + '_rimjobs', built.text, sourcePath); }
+      catch (e) { this.toast('Export failed: ' + (e.message || 'error')); return; }
+      if (!out) return; // user cancelled the save dialog
+      if (out.ok) {
+        const fn = (out.filePath || '').split(/[/\\]/).pop();
+        let msg = `Saved ${built.count} edited pawn(s) to "${fn}". Load it in RimWorld.`;
+        const extras = [];
+        if (built.skippedLocal) extras.push(`${built.skippedLocal} pawn(s) created in RimJobs were skipped - only colonists imported from this save can be written back`);
+        if (built.notFound && built.notFound.length) extras.push(`${built.notFound.length} imported pawn(s) were not found in the file (it may be a different save)`);
+        if (extras.length) msg += ' Note: ' + extras.join('; ') + '.';
+        this.toast(msg);
+      } else {
+        this.toast('Export failed: ' + (out.error || 'unknown'));
+      }
+    } finally {
+      if (this._releaseIO) this._releaseIO();
     }
   },
 
@@ -789,8 +932,13 @@ Object.assign(App, {
   // you can keep using the app; the modal only opens for the interactive review
   // step, or to show an error.
   async importSaveFile() {
+    if (this._saveImportRequested) {
+      this.toast && this.toast('A save import is already in progress.');
+      return;
+    }
     let xml;
     let importWealth = null;
+    let candidateFilePath = null;
     this._saveImportData = null;
     this._ghostStepShown = false;
     this._pendingImportMode = null;
@@ -818,11 +966,11 @@ Object.assign(App, {
         return;
       }
       importWealth = result.wealth || null; // colony wealth decoded in main (may be null)
+      candidateFilePath = result.filePath || null;
       await probe('save.import-file-descriptor', { saveBytes: result.bytes || 0, hasWealth: !!importWealth });
       xml = await this._readSaveText(result, async (bytesRead, totalBytes) => {
         await probe('save.import-read-progress', { bytesRead, totalBytes });
       });
-      if (result.filePath) this._lastSaveFilePath = result.filePath;
       await probe('save.import-file-received', { saveBytes: xml.length, hasWealth: !!importWealth });
     } catch (e) {
       this._saveImportRequested = false;
@@ -845,6 +993,7 @@ Object.assign(App, {
         await probe('save.import-parse-start', { saveBytes: xml.length });
         Perf._activeOp = 'save.import';
         this._saveImportData = await Perf.measureAsync('save.import', () => this.parseSaveFile(xml));
+        if (candidateFilePath) this._saveImportData.filePath = candidateFilePath;
         if (importWealth && this._saveImportData.meta) this._saveImportData.meta.wealth = importWealth;
         await probe('save.import-parse-complete', {
           elapsedMs: Date.now() - importStartedAt,
@@ -1376,11 +1525,11 @@ Object.assign(App, {
       const allXeno = [...block.matchAll(/<xenotype>(.*?)<\/xenotype>/g)];
       const xenotype = allXeno.length > 0 ? allXeno[hasNestedPawn ? allXeno.length - 1 : 0][1] : 'Baseliner';
 
-      // Parse ideology reference (per-pawn: <ideo><ideo>Ideo_N</ideo></ideo>)
-      const ideoMatch = block.match(/<ideo>\s*<ideo>(Ideo_\d+)<\/ideo>/);
-      const ideoRef = ideoMatch ? ideoMatch[1] : '';
-      // Certainty (0..1) in the pawn's ideo tracker, right after the ideo reference.
-      const certMatch = block.match(/<ideo>\s*<ideo>Ideo_\d+<\/ideo>[\s\S]*?<certainty>([\d.]+)<\/certainty>/);
+      // Parse ideology reference (per-pawn: <ideo><ideo>Ideo_N</ideo>...</ideo>)
+      const ideoSection = block.match(/<ideo>\s*<ideo>(Ideo_\d+)<\/ideo>([\s\S]*?)<\/ideo>/);
+      const ideoRef = ideoSection ? ideoSection[1] : '';
+      // Certainty (0..1) scoped inside the pawn's own <ideo> tracker, supporting C# scientific notation.
+      const certMatch = ideoSection ? ideoSection[2].match(/<certainty>([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)<\/certainty>/) : null;
       const ideoCertainty = certMatch ? parseFloat(certMatch[1]) : null;
 
       // Parse royalty titles (per-pawn: <royalty><titles><li><faction/><def/>).
@@ -1687,11 +1836,14 @@ Object.assign(App, {
       const blockStart = pawnPositions[i];
       const block = _fullBlock(blockStart);
       if (!block) continue;
-      const rootOpenEnd = block.indexOf('>') + 1;
-      const nestedPawn = block.slice(rootOpenEnd).search(/<(?:thing|li) Class="Pawn">/);
+      // Strip <carryTracker> subtrees once so carried corpses, animals, or downed
+      // colonists never shadow the carrier's own health, skills, story, ideo, or genes.
+      const ownBlock = this._stripCarrySubtrees(block);
+      const rootOpenEnd = ownBlock.indexOf('>') + 1;
+      const nestedPawn = ownBlock.slice(rootOpenEnd).search(/<(?:thing|li) Class="Pawn">/);
       const shortBlock = nestedPawn >= 0
-        ? block.slice(0, rootOpenEnd + nestedPawn)
-        : block;
+        ? ownBlock.slice(0, rootOpenEnd + nestedPawn)
+        : ownBlock;
 
       // Must belong to the player faction (appears early in pawn XML)
       const factionMatch = shortBlock.match(/<faction>(Faction_\d+)<\/faction>/);
@@ -1717,19 +1869,16 @@ Object.assign(App, {
       if (loadID && seenIds.has(loadID)) continue;
       if (loadID) seenIds.add(loadID);
 
-      // Must be a humanlike pawn, not an animal or mechanoid. The pawn's OWN trackers come
-      // before any nested thing (carried items, fetus, etc.), so check the FIRST <skills>
-      // and <story> tags: animals/mechs save these as <skills IsNull="True" /> /
-      // <story IsNull="True" />, while humanlikes open a real <skills>/<story>. (Matching
-      // anywhere in the full block let a named, bonded animal slip through via a nested
-      // thing's skills block.)
-      const ownSkills = block.match(/<skills\b[^>]*>/);
+      // Must be a humanlike pawn, not an animal or mechanoid. Check ownBlock
+      // (with carryTracker stripped) so a carried animal's <skills IsNull="True" />
+      // never drops a humanlike carrier.
+      const ownSkills = ownBlock.match(/<skills\b[^>]*>/);
       if (!ownSkills || /IsNull="True"/i.test(ownSkills[0])) continue;
-      const ownStory = block.match(/<story\b[^>]*>/);
+      const ownStory = ownBlock.match(/<story\b[^>]*>/);
       if (ownStory && /IsNull="True"/i.test(ownStory[0])) continue;
 
       // Parse all pawn fields via the shared parser, then add colony context.
-      const fields = parsePawnFields(block, shortBlock, loadID);
+      const fields = parsePawnFields(ownBlock, shortBlock, loadID);
       const roleAssignment = (pawnRoleMapByIdeo[fields.ideoRef] || {})[loadID] || null;
       pawns.push({
         ...fields,
@@ -1916,11 +2065,12 @@ Object.assign(App, {
         return '';
       };
 
-      const skillChips = topSkills.map(s =>
-        `<span style="display:inline-flex; align-items:center; gap:3px; padding:2px 7px; background:var(--bg1); border-radius:4px; font-size:calc(11px * var(--font-scale)); white-space:nowrap">
-          ${_escapeHtml(s.short)} ${p.skills[s.id]}${passionIcon(s.id) ? ' ' + passionIcon(s.id) : ''}
-        </span>`
-      ).join('');
+      const skillChips = topSkills.map(s => {
+        const pIcon = passionIcon(s.id);
+        return `<span style="display:inline-flex; align-items:center; gap:3px; padding:2px 7px; background:var(--bg1); border-radius:4px; font-size:calc(11px * var(--font-scale)); white-space:nowrap">
+          ${_escapeHtml(s.short)} ${Number(p.skills[s.id]) || 0}${pIcon ? ' ' + _escapeHtml(pIcon) : ''}
+        </span>`;
+      }).join('');
 
       const traitChips = p.traits.slice(0, 4).map(t =>
         `<span style="display:inline-flex; padding:2px 6px; background:var(--accent-soft); border-radius:4px; font-size:calc(10px * var(--font-scale)); white-space:nowrap">${_escapeHtml(this._cleanModName(t.def))}</span>`
@@ -2148,6 +2298,7 @@ Object.assign(App, {
   // second step letting the user import them as pawn cards too. Otherwise finish.
   async confirmSaveImport(mode = 'add') {
     if (!this._saveImportData) return;
+    if (this._saveImportData.filePath) this._lastSaveFilePath = this._saveImportData.filePath;
     const selected = this._saveImportData.pawns.filter(p => p.selected);
     if (!selected.length) return;
     if (this._crashProbe) await this._crashProbe('save.import-confirm-clicked', {
@@ -2171,6 +2322,7 @@ Object.assign(App, {
 
   async _finishSaveImport(mode = 'add') {
     if (!this._saveImportData) return;
+    if (this._saveImportData.filePath) this._lastSaveFilePath = this._saveImportData.filePath;
     const selected = this._saveImportData.pawns.filter(p => p.selected);
     if (!selected.length) return;
 
@@ -2856,255 +3008,340 @@ Object.assign(App, {
       this.toast('Refresh requires the desktop app.');
       return;
     }
+    if (this._acquireIO && !this._acquireIO('Save refresh')) return;
 
     // Show a small loading toast
     this.toast('Refreshing save...');
 
-    let xml;
-    let refreshWealth = null;
     try {
-      const result = await window.overlay.readSaveFile(this._lastSaveFilePath);
-      if (!result || result.error) {
-        this.toast('Could not read save file. Has it been moved or deleted?');
+      let xml;
+      let refreshWealth = null;
+      try {
+        const result = await window.overlay.readSaveFile(this._lastSaveFilePath);
+        if (!result || result.error) {
+          this.toast('Could not read save file. Has it been moved or deleted?');
+          return;
+        }
+        xml = await this._readSaveText(result);
+        refreshWealth = result.wealth || null;
+      } catch (e) {
+        this.toast('Failed to read save file, ' + (e.message || 'unknown error'));
         return;
       }
-      xml = await this._readSaveText(result);
-      refreshWealth = result.wealth || null;
-    } catch (e) {
-      this.toast('Failed to read save file, ' + (e.message || 'unknown error'));
-      return;
-    }
 
-    let parsed;
-    await new Promise(r => setTimeout(r, 0)); // let the toast paint before the sync parse
-    try {
-      parsed = await this.parseSaveFile(xml);
-      if (refreshWealth && parsed.meta) parsed.meta.wealth = refreshWealth;
-    } catch (e) {
-      this.toast('Failed to parse save file, ' + (e.message || 'unknown error'));
-      return;
-    }
+      let parsed;
+      await new Promise(r => setTimeout(r, 0)); // let the toast paint before the sync parse
+      try {
+        parsed = await this.parseSaveFile(xml);
+        if (refreshWealth && parsed.meta) parsed.meta.wealth = refreshWealth;
+      } catch (e) {
+        this.toast('Failed to parse save file, ' + (e.message || 'unknown error'));
+        return;
+      } finally {
+        xml = null;
+      }
 
-    if (!parsed.pawns.length) {
-      this.toast('No colonist pawns found in save file.');
-      return;
-    }
+      if (!parsed.pawns.length) {
+        this.toast('No colonist pawns found in save file.');
+        return;
+      }
 
-    // Match incoming pawns to existing ones by thingID or name
-    const existingById = {};
-    const existingByName = {};
-    for (const p of this.state.pawns) {
-      if (p.loadID) existingById[p.loadID] = p;
-      existingByName[(p.name || '').toLowerCase()] = p;
-    }
+      const resolveXenoId = (rawXeno) => {
+        if (!rawXeno) return 'baseliner';
+        const cleanLabel = this._cleanModName(rawXeno);
+        const xLower = cleanLabel.toLowerCase().replace(/\s+/g, '_');
+        const allXeno = this.allXenotypes || {};
+        if (allXeno[xLower]) return xLower;
+        const found = Object.entries(allXeno).find(([, x]) =>
+          x.label.toLowerCase() === cleanLabel.toLowerCase()
+          || x.label.toLowerCase() === String(rawXeno).toLowerCase()
+        );
+        return found ? found[0] : xLower;
+      };
 
-    let updated = 0, added = 0;
-    for (const incoming of parsed.pawns) {
-      // Try to match by thingID first, then by name
-      const match = (incoming.loadID && existingById[incoming.loadID])
-        || existingByName[(incoming.name || '').toLowerCase()];
+      const existingById = {};
+      const existingByName = {};
+      for (const p of this.state.pawns) {
+        if (p.loadID) existingById[p.loadID] = p;
+        existingByName[(p.name || '').toLowerCase()] = p;
+      }
 
-      if (match) {
-        // Update fields from save while preserving explicit user role choices.
-        match.name = incoming.name;
-        match.nickname = incoming.nickname || '';
-        match.firstName = incoming.firstName || '';
-        match.lastName = incoming.lastName || '';
-        match.displayOrder = incoming.displayOrder ?? 999999;
-        match.thingIDNumber = incoming.thingIDNumber ?? 999999;
-        match.gameOrder = incoming.gameOrder ?? 999999;
-        match.bioAge = incoming.bioAge;
-        match.chronoAge = incoming.chronoAge;
-        for (const factField of ['biologicalAgeFact', 'lifeStageDefFact',
-          'slaveStatusFact', 'pawnKindDefFact', 'raceDefFact']) {
-          match[factField] = incoming[factField]
-            ? JSON.parse(JSON.stringify(incoming[factField]))
-            : { state: 'unknown', value: null, evidence: [] };
-        }
-        match.kindDef = incoming.kindDef || null;
-        match.gender = incoming.gender || match.gender;
-        match.childhood = incoming.childhood || match.childhood;
-        match.adulthood = incoming.adulthood || match.adulthood;
-        match.factionName = incoming.factionName || match.factionName;
-        match.ideoName = incoming.ideoName || match.ideoName;
-        match.saveRoleDef = incoming.ideoRoleDef || '';
-        match.saveRoleName = incoming.ideoRoleName || '';
-        if (match.roleSource !== 'user') {
-          const scannedRole = typeof this.getRoleByDefName === 'function'
-            ? this.getRoleByDefName(incoming.ideoRoleDef) : null;
-          match.role = scannedRole ? scannedRole.id : (incoming.ideoRole || 'none');
-          match.roleSource = 'save';
-        }
-        match.royalTitle = incoming.royalTitle || match.royalTitle;
-        match.records = incoming.records || null;
-        if (incoming.equippedWeapon) match.equippedWeapon = incoming.equippedWeapon;
-        if (incoming.wornApparel && incoming.wornApparel.length) match.wornApparel = incoming.wornApparel;
-        // Refresh skills - track history
-        for (const sk of SKILLS) {
-          const oldVal = match.skills[sk.id];
-          const newVal = incoming.skills[sk.id];
-          if (newVal !== undefined && newVal !== oldVal) {
-            if (!match.skillHistory) match.skillHistory = {};
-            if (!match.skillHistory[sk.id]) match.skillHistory[sk.id] = [];
-            match.skillHistory[sk.id].push({ val: newVal, ts: Date.now() });
-            if (match.skillHistory[sk.id].length > 10) match.skillHistory[sk.id].shift();
-            match.skills[sk.id] = newVal;
+      let updated = 0, added = 0;
+      for (const incoming of parsed.pawns) {
+        const match = (incoming.loadID && existingById[incoming.loadID])
+          || existingByName[(incoming.name || '').toLowerCase()];
+
+        if (match) {
+          match.name = incoming.name;
+          match.nickname = incoming.nickname || '';
+          match.firstName = incoming.firstName || '';
+          match.lastName = incoming.lastName || '';
+          match.displayOrder = incoming.displayOrder ?? 999999;
+          match.thingIDNumber = incoming.thingIDNumber ?? 999999;
+          match.gameOrder = incoming.gameOrder ?? 999999;
+          match.bioAge = incoming.bioAge;
+          match.chronoAge = incoming.chronoAge;
+          for (const factField of ['biologicalAgeFact', 'lifeStageDefFact',
+            'slaveStatusFact', 'pawnKindDefFact', 'raceDefFact']) {
+            match[factField] = incoming[factField]
+              ? JSON.parse(JSON.stringify(incoming[factField]))
+              : { state: 'unknown', value: null, evidence: [] };
           }
+          match.kindDef = incoming.kindDef || null;
+          match.gender = incoming.gender || match.gender;
+          match.childhood = incoming.childhood || match.childhood;
+          match.adulthood = incoming.adulthood || match.adulthood;
+          match.factionName = incoming.factionName || match.factionName;
+          match.ideoName = incoming.ideoName || match.ideoName;
+          if (typeof incoming.ideoCertainty === 'number' && Number.isFinite(incoming.ideoCertainty)) {
+            match.ideoCertainty = incoming.ideoCertainty;
+          }
+          match.saveRoleDef = incoming.ideoRoleDef || '';
+          match.saveRoleName = incoming.ideoRoleName || '';
+          if (match.roleSource !== 'user') {
+            const scannedRole = typeof this.getRoleByDefName === 'function'
+              ? this.getRoleByDefName(incoming.ideoRoleDef) : null;
+            match.role = scannedRole ? scannedRole.id : (incoming.ideoRole || 'none');
+            match.roleSource = 'save';
+          }
+          match.royalTitle = incoming.royalTitle || '';
+          match.records = incoming.records || null;
+          match.equippedWeapon = incoming.equippedWeapon || null;
+          match.wornApparel = Array.isArray(incoming.wornApparel) ? incoming.wornApparel : [];
+          for (const sk of SKILLS) {
+            const oldVal = match.skills[sk.id];
+            const newVal = incoming.skills[sk.id];
+            if (newVal !== undefined && newVal !== oldVal) {
+              if (!match.skillHistory) match.skillHistory = {};
+              if (!match.skillHistory[sk.id]) match.skillHistory[sk.id] = [];
+              match.skillHistory[sk.id].push({ val: newVal, ts: Date.now() });
+              if (match.skillHistory[sk.id].length > 10) match.skillHistory[sk.id].shift();
+              match.skills[sk.id] = newVal;
+            }
+          }
+          if (incoming.passions) match.passions = { ...match.passions, ...incoming.passions };
+          if (incoming.passionDefs) match.passionDefs = { ...incoming.passionDefs };
+          if (incoming.rawSkillRecords) {
+            match.rawSkillRecords = JSON.parse(JSON.stringify(incoming.rawSkillRecords));
+          }
+          if (incoming.skillRecordCatalogue) {
+            match.skillRecordCatalogue = JSON.parse(JSON.stringify(incoming.skillRecordCatalogue));
+          }
+          match.bodyDef = incoming.bodyDef || match.bodyDef || 'Human';
+          match.health = Array.isArray(incoming.hediffs) ? incoming.hediffs : (incoming.health || []);
+          match._saveHediffs = Array.isArray(incoming.rawHediffs) ? incoming.rawHediffs : [];
+          delete match._hediffOps;
+          if (Array.isArray(incoming.traits)) {
+            match._saveTraits = incoming.traits.map(t => ({ def: t.def, degree: t.degree || 0 }));
+            delete match._traitOps;
+          }
+          if (Array.isArray(incoming.relations)) {
+            match.relations = incoming.relations;
+            match._saveRelations = incoming.relations.map(r => ({ def: r.def, otherPawn: r.otherPawn }));
+            delete match._relationOps;
+          }
+          if (incoming.loadID) match.loadID = incoming.loadID;
+          if (incoming.geneDefIds) match.geneDefIds = incoming.geneDefIds;
+          if (incoming.geneRuntimeFacts) {
+            match.geneRuntimeFacts = JSON.parse(JSON.stringify(incoming.geneRuntimeFacts));
+          }
+          if (incoming.traitRuntimeFacts) {
+            match.traitRuntimeFacts = JSON.parse(JSON.stringify(incoming.traitRuntimeFacts));
+          }
+          if (incoming.dlcActiveFacts) {
+            match.dlcActiveFacts = JSON.parse(JSON.stringify(incoming.dlcActiveFacts));
+          }
+          match.raceDefName = incoming.raceDefName || null;
+          if (incoming.incapable) match.incapable = incoming.incapable;
+          if (incoming.permissionSources) match.permissionSources = incoming.permissionSources;
+          match.currentStatusSources = incoming.currentStatusSources || null;
+          match.downed = incoming.downed === true;
+          if (incoming.xenotype) {
+            const xId = resolveXenoId(incoming.xenotype);
+            if (xId !== 'baseliner' || !match.xenotype) match.xenotype = xId;
+          }
+          updated++;
+        } else {
+          added++;
+          const newId = this._uniqueId();
+          const newPawn = this.createPawnObject(
+            newId, incoming.name, { ...(incoming.skills || {}) }, { ...(incoming.passions || {}) },
+            incoming.passionDefs ? { ...incoming.passionDefs } : null,
+            {
+              records: incoming.rawSkillRecords || {},
+              catalogue: incoming.skillRecordCatalogue || null,
+            }
+          );
+          Object.assign(newPawn, {
+            loadID: incoming.loadID || null,
+            nickname: incoming.nickname || '',
+            firstName: incoming.firstName || '',
+            lastName: incoming.lastName || '',
+            displayOrder: incoming.displayOrder ?? 999999,
+            thingIDNumber: incoming.thingIDNumber ?? 999999,
+            gameOrder: incoming.gameOrder ?? 999999,
+            bioAge: incoming.bioAge,
+            chronoAge: incoming.chronoAge,
+            gender: incoming.gender || '',
+            childhood: incoming.childhood || '',
+            adulthood: incoming.adulthood || '',
+            factionName: incoming.factionName || '',
+            ideoName: incoming.ideoName || '',
+            ideoCertainty: typeof incoming.ideoCertainty === 'number' ? incoming.ideoCertainty : null,
+            royalTitle: incoming.royalTitle || '',
+            records: incoming.records || null,
+            equippedWeapon: incoming.equippedWeapon || null,
+            wornApparel: Array.isArray(incoming.wornApparel) ? incoming.wornApparel : [],
+            bodyDef: incoming.bodyDef || 'Human',
+            raceDefName: incoming.raceDefName || null,
+            kindDef: incoming.kindDef || null,
+            health: Array.isArray(incoming.hediffs) ? incoming.hediffs : [],
+            _saveHediffs: Array.isArray(incoming.rawHediffs) ? incoming.rawHediffs : [],
+            _saveTraits: Array.isArray(incoming.traits) ? incoming.traits.map(t => ({ def: t.def, degree: t.degree || 0 })) : [],
+            relations: Array.isArray(incoming.relations) ? incoming.relations : [],
+            _saveRelations: Array.isArray(incoming.relations) ? incoming.relations.map(r => ({ def: r.def, otherPawn: r.otherPawn })) : [],
+            geneDefIds: incoming.geneDefIds || [],
+            geneRuntimeFacts: Array.isArray(incoming.geneRuntimeFacts) ? JSON.parse(JSON.stringify(incoming.geneRuntimeFacts)) : [],
+            traitRuntimeFacts: Array.isArray(incoming.traitRuntimeFacts) ? JSON.parse(JSON.stringify(incoming.traitRuntimeFacts)) : [],
+            dlcActiveFacts: incoming.dlcActiveFacts ? JSON.parse(JSON.stringify(incoming.dlcActiveFacts)) : {},
+            incapable: Array.isArray(incoming.incapable) ? incoming.incapable : [],
+            permissionSources: incoming.permissionSources || null,
+            currentStatusSources: incoming.currentStatusSources || null,
+            downed: incoming.downed === true,
+            xenotype: resolveXenoId(incoming.xenotype),
+            role: ((typeof this.getRoleByDefName === 'function'
+              ? this.getRoleByDefName(incoming.ideoRoleDef) : null) || {}).id
+              || incoming.ideoRole || 'none',
+            roleSource: 'save',
+            saveRoleDef: incoming.ideoRoleDef || '',
+            saveRoleName: incoming.ideoRoleName || '',
+            collapsed: true,
+            traitsCollapsed: true,
+          });
+          for (const factField of ['biologicalAgeFact', 'lifeStageDefFact',
+            'slaveStatusFact', 'pawnKindDefFact', 'raceDefFact']) {
+            newPawn[factField] = incoming[factField]
+              ? JSON.parse(JSON.stringify(incoming[factField]))
+              : { state: 'unknown', value: null, evidence: [] };
+          }
+          if (incoming.favColorDef) {
+            const hex = this._rimColorToHex(incoming.favColorDef);
+            if (hex) newPawn.avatarBg = hex;
+          }
+          newPawn.traits = [];
+          for (const t of (incoming.traits || [])) {
+            const mappedId = typeof this._mapSaveTrait === 'function' ? this._mapSaveTrait(t.def, t.degree) : null;
+            if (mappedId && !newPawn.traits.includes(mappedId)) newPawn.traits.push(mappedId);
+          }
+          this._coercePawn(newPawn, this.state.pawns.length);
+          this.state.pawns.push(newPawn);
+          this.state.priorities[newId] = {};
+          this.allJobs.forEach(j => { this.state.priorities[newId][j.id] = null; });
         }
-        // Refresh passions
-        if (incoming.passions) match.passions = { ...match.passions, ...incoming.passions };
-        if (incoming.passionDefs) match.passionDefs = { ...incoming.passionDefs };
-        if (incoming.rawSkillRecords) {
-          match.rawSkillRecords = JSON.parse(JSON.stringify(incoming.rawSkillRecords));
+      }
+
+      // Detect pawns that are no longer in the save (dead, banished, kidnapped, etc.)
+      const incomingFingerprints = new Set();
+      for (const ip of parsed.pawns) {
+        if (ip.thingIDNumber && ip.thingIDNumber !== 999999) {
+          incomingFingerprints.add(ip.thingIDNumber + '|' + (ip.name || ''));
         }
-        if (incoming.skillRecordCatalogue) {
-          match.skillRecordCatalogue = JSON.parse(JSON.stringify(incoming.skillRecordCatalogue));
-        }
-        // Refresh health from save
-        if (incoming.health) match.health = incoming.health;
-        // Refresh relations from save
-        if (incoming.relations) match.relations = incoming.relations;
-        // Refresh loadID and geneDefIds from save
-        if (incoming.loadID) match.loadID = incoming.loadID;
-        if (incoming.geneDefIds) match.geneDefIds = incoming.geneDefIds;
-        if (incoming.geneRuntimeFacts) {
-          match.geneRuntimeFacts = JSON.parse(JSON.stringify(incoming.geneRuntimeFacts));
-        }
-        if (incoming.traitRuntimeFacts) {
-          match.traitRuntimeFacts = JSON.parse(JSON.stringify(incoming.traitRuntimeFacts));
-        }
-        if (incoming.dlcActiveFacts) {
-          match.dlcActiveFacts = JSON.parse(JSON.stringify(incoming.dlcActiveFacts));
-        }
-        match.raceDefName = incoming.raceDefName || null;
-        // Refresh incapable from save
-        if (incoming.incapable) match.incapable = incoming.incapable;
-        if (incoming.permissionSources) match.permissionSources = incoming.permissionSources;
-        match.currentStatusSources = incoming.currentStatusSources || null;
-        // Refresh downed status (Down in this save = no jobs assignable; recovered = cleared)
-        match.downed = incoming.downed === true;
-        // Refresh xenotype if save has one
-        if (incoming.xenotype && incoming.xenotype !== 'baseliner') match.xenotype = incoming.xenotype;
-        updated++;
-      } else {
-        // New pawn not in our list - add them
-        added++;
-        this.state.pawns.push({
-          ...incoming,
-          id: this._uniqueId(),
-          avatarIdx: Math.floor(Math.random() * AVATARS.length),
-          traits: incoming.traits || [],
-          role: ((typeof this.getRoleByDefName === 'function'
-            ? this.getRoleByDefName(incoming.ideoRoleDef) : null) || {}).id
-            || incoming.ideoRole || 'none',
-          roleSource: 'save',
-          saveRoleDef: incoming.ideoRoleDef || '',
-          saveRoleName: incoming.ideoRoleName || '',
-          collapsed: true, // cards start collapsed by default; expanding is remembered per-pawn
-          traitsCollapsed: true
+        incomingFingerprints.add('name|' + (ip.nickname || ip.name || '').toLowerCase());
+      }
+      const missingPawns = this.state.pawns.filter(ep => {
+        const fpById = (ep.thingIDNumber && ep.thingIDNumber !== 999999)
+          ? ep.thingIDNumber + '|' + (ep.name || '') : null;
+        const fpByName = 'name|' + (ep.nickname || ep.name || '').toLowerCase();
+        return (fpById ? !incomingFingerprints.has(fpById) : true) && !incomingFingerprints.has(fpByName);
+      });
+
+      if (missingPawns.length > 0) {
+        missingPawns.forEach(p => { p._missingFromSave = true; });
+        const names = missingPawns.map(p => _pawnDisplayName(p)).join(', ');
+        const count = missingPawns.length;
+        this.showConfirm(
+          count + ' pawn' + (count > 1 ? 's' : '') + ' no longer in save',
+          'Remove',
+          (count === 1 ? names + ' was' : names + ' were') + ' not found in the save file (dead, banished, or missing). Remove from the app?',
+          'Keep'
+        ).then(() => {
+          for (const mp of missingPawns) {
+            const idx = this.state.pawns.indexOf(mp);
+            if (idx !== -1) {
+              delete this.state.priorities[mp.id];
+              this.state.pawns.splice(idx, 1);
+            }
+          }
+          this._pawnCardHashes = {};
+          this._lastSidebarOrder = null;
+          this.renderAll();
+          this.triggerAutoSave();
+          this.toast('Removed ' + count + ' pawn' + (count > 1 ? 's' : '') + ' no longer in save.');
+        }).catch(() => {
+          missingPawns.forEach(p => { delete p._missingFromSave; });
         });
       }
-    }
 
-    // Detect pawns that are no longer in the save (dead, banished, kidnapped, etc.)
-    const incomingFingerprints = new Set();
-    for (const ip of parsed.pawns) {
-      // Match by thingIDNumber + name, and also by name alone for fallback
-      if (ip.thingIDNumber && ip.thingIDNumber !== 999999) {
-        incomingFingerprints.add(ip.thingIDNumber + '|' + (ip.name || ''));
-      }
-      incomingFingerprints.add('name|' + (ip.nickname || ip.name || '').toLowerCase());
-    }
-    const missingPawns = this.state.pawns.filter(ep => {
-      const fpById = (ep.thingIDNumber && ep.thingIDNumber !== 999999)
-        ? ep.thingIDNumber + '|' + (ep.name || '') : null;
-      const fpByName = 'name|' + (ep.nickname || ep.name || '').toLowerCase();
-      return (fpById ? !incomingFingerprints.has(fpById) : true) && !incomingFingerprints.has(fpByName);
-    });
-
-    // Mark missing pawns as gone and prompt the user
-    if (missingPawns.length > 0) {
-      missingPawns.forEach(p => { p._missingFromSave = true; });
-      const names = missingPawns.map(p => _pawnDisplayName(p)).join(', ');
-      const count = missingPawns.length;
-      this.showConfirm(
-        count + ' pawn' + (count > 1 ? 's' : '') + ' no longer in save',
-        'Remove',
-        (count === 1 ? names + ' was' : names + ' were') + ' not found in the save file (dead, banished, or missing). Remove from the app?',
-        'Keep'
-      ).then(() => {
-        // Remove missing pawns
-        for (const mp of missingPawns) {
-          const idx = this.state.pawns.indexOf(mp);
-          if (idx !== -1) {
-            delete this.state.priorities[mp.id];
-            this.state.pawns.splice(idx, 1);
-          }
-        }
-        this._pawnCardHashes = {};
+      const refreshOrder = new Map();
+      parsed.pawns.forEach((ip, index) => {
+        if (ip.loadID) refreshOrder.set(ip.loadID, ip.gameOrder ?? index);
+      });
+      if (refreshOrder.size) {
+        this.state.pawns.sort((a, b) => {
+          const ka = a.loadID != null && refreshOrder.has(a.loadID) ? refreshOrder.get(a.loadID) : Infinity;
+          const kb = b.loadID != null && refreshOrder.has(b.loadID) ? refreshOrder.get(b.loadID) : Infinity;
+          return ka - kb || 0;
+        });
         this._lastSidebarOrder = null;
-        this.renderAll();
-        this.triggerAutoSave();
-        this.toast('Removed ' + count + ' pawn' + (count > 1 ? 's' : '') + ' no longer in save.');
-      }).catch(() => {
-        // User chose to keep them - clear the flag
-        missingPawns.forEach(p => { delete p._missingFromSave; });
-      });
-    }
+      }
 
-    // Reflect the resolved in-game colonist bar order on refresh too.
-    const refreshOrder = new Map();
-    parsed.pawns.forEach((ip, index) => {
-      if (ip.loadID) refreshOrder.set(ip.loadID, ip.gameOrder ?? index);
-    });
-    if (refreshOrder.size) {
-      this.state.pawns.sort((a, b) => {
-        const ka = a.loadID != null && refreshOrder.has(a.loadID) ? refreshOrder.get(a.loadID) : Infinity;
-        const kb = b.loadID != null && refreshOrder.has(b.loadID) ? refreshOrder.get(b.loadID) : Infinity;
-        return ka - kb || 0;
-      });
+      const stLabel = this._defLabel(parsed.meta.storyteller);
+      if (stLabel) parsed.meta.storytellerClean = stLabel;
+
+      if (this.state.importMeta) {
+        if (parsed.meta.worldSeed) this.state.importMeta.worldSeed = parsed.meta.worldSeed;
+        if (parsed.meta.worldName) this.state.importMeta.worldName = parsed.meta.worldName;
+        if (parsed.meta.planetCoverage != null) this.state.importMeta.planetCoverage = parsed.meta.planetCoverage;
+        if (Number.isFinite(parsed.meta.ticks)) this.state.importMeta.ticks = parsed.meta.ticks;
+        if (parsed.meta.year != null) this.state.importMeta.year = parsed.meta.year;
+        if (parsed.meta.quadrum) this.state.importMeta.quadrum = parsed.meta.quadrum;
+        if (parsed.meta.day != null) this.state.importMeta.day = parsed.meta.day;
+        if (Array.isArray(parsed.meta.modIds)) {
+          this.state.importMeta.modIds = parsed.meta.modIds;
+          this.state.saveModIdSet = new Set(parsed.meta.modIds);
+          if (typeof this._refreshC4ActivePackageResolution === 'function') this._refreshC4ActivePackageResolution();
+          if (typeof this._c4InvalidateSnapshot === 'function') this._c4InvalidateSnapshot();
+        }
+        if (Array.isArray(parsed.meta.modNames)) this.state.importMeta.modNames = parsed.meta.modNames;
+      }
+
+      this._applyRaidFromSave(parsed.meta);
+      this.state.ghostPawns = parsed.ghostPawns || [];
+
+      if (Array.isArray(parsed.meta.allIdeologies)) {
+        this.state.savedIdeologies = parsed.meta.allIdeologies;
+      }
+      this.state.savedPlayerIdeo = parsed.meta.ideology && (parsed.meta.ideology.memes || []).length
+        ? parsed.meta.ideology : null;
+
+      this._invalidateBsCache();
+      this._pawnCardHashes = {};
       this._lastSidebarOrder = null;
+
+      this.renderAll();
+      this._renderTabView(this.state.activeTab);
+      this._updateLogoDate();
+      this.triggerAutoSave();
+
+      const parts = [];
+      if (updated) parts.push(updated + ' updated');
+      if (added) parts.push(added + ' new');
+      if (missingPawns.length) parts.push(missingPawns.length + ' missing');
+      const fileName = this._lastSaveFilePath.split(/[/\\]/).pop();
+      this.toast('Refreshed from ' + fileName + ', ' + parts.join(', '));
+    } finally {
+      if (this._releaseIO) this._releaseIO();
     }
-
-    // Resolve storyteller label from def cache if available
-    const stLabel = this._defLabel(parsed.meta.storyteller);
-    if (stLabel) parsed.meta.storytellerClean = stLabel;
-
-    // Keep the world seed/name/coverage current on refresh too (dashboard World line)
-    if (this.state.importMeta) {
-      if (parsed.meta.worldSeed) this.state.importMeta.worldSeed = parsed.meta.worldSeed;
-      if (parsed.meta.worldName) this.state.importMeta.worldName = parsed.meta.worldName;
-      if (parsed.meta.planetCoverage != null) this.state.importMeta.planetCoverage = parsed.meta.planetCoverage;
-    }
-
-    // Auto-update raid calc from refreshed save metadata
-    this._applyRaidFromSave(parsed.meta);
-
-    // Update ghost pawns from refresh
-    this.state.ghostPawns = parsed.ghostPawns || [];
-
-    // Refresh the full ideology list for the browser modal
-    if (Array.isArray(parsed.meta.allIdeologies)) {
-      this.state.savedIdeologies = parsed.meta.allIdeologies;
-    }
-    this.state.savedPlayerIdeo = parsed.meta.ideology && (parsed.meta.ideology.memes || []).length
-      ? parsed.meta.ideology : null;
-
-    // Invalidate caches
-    this._invalidateBsCache();
-    this._pawnCardHashes = {};
-    this._lastSidebarOrder = null;
-
-    this.renderAll();
-    this._renderTabView(this.state.activeTab); // refresh the open tab after a re-import too
-    this.triggerAutoSave();
-
-    const parts = [];
-    if (updated) parts.push(updated + ' updated');
-    if (added) parts.push(added + ' new');
-    if (missingPawns.length) parts.push(missingPawns.length + ' missing');
-    const fileName = this._lastSaveFilePath.split(/[/\\]/).pop();
-    this.toast('Refreshed from ' + fileName + ', ' + parts.join(', '));
   },
 
 
@@ -3250,6 +3487,13 @@ Object.assign(App, {
     this.state.manualRelations = recordList(this.state.manualRelations);
     this.state.ghostPawns = recordList(this.state.ghostPawns);
     this.state.priorities = recordMap(this.state.priorities);
+    for (const [pid, row] of Object.entries(this.state.priorities)) {
+      const cleanRow = {};
+      for (const [jid, val] of Object.entries(row)) {
+        cleanRow[jid] = (Number.isInteger(val) && val >= 1 && val <= 9) ? val : null;
+      }
+      this.state.priorities[pid] = cleanRow;
+    }
     this.state.catLabels = isRecord(this.state.catLabels) ? this.state.catLabels : {};
     this.state.shiftTypes = Array.isArray(this.state.shiftTypes)
       ? this.state.shiftTypes.filter(v => typeof v === 'string') : [];
@@ -3335,6 +3579,10 @@ Object.assign(App, {
     }
     this._ideoFxCache = null;
     this.state.settings = isRecord(this.state.settings) ? this.state.settings : {};
+    this.state.settings.hiddenTabs = Array.isArray(this.state.settings.hiddenTabs)
+      ? this.state.settings.hiddenTabs.filter(v => typeof v === 'string') : [];
+    this.state.settings.savePath = typeof this.state.settings.savePath === 'string'
+      ? this.state.settings.savePath : '';
     this.state.settings.colourBlindMode = this.state.settings.colourBlindMode === true;
     this.state.settings.dyslexiaFontMode = this.state.settings.dyslexiaFontMode === true;
     const windowOpacity = Number(this.state.settings.windowOpacity);
@@ -3355,7 +3603,7 @@ Object.assign(App, {
       if (typeof PriorityScale.setManualMax === 'function') PriorityScale.setManualMax(priorityMax);
       else PriorityScale.manualMax = priorityMax;
     }
-    this.state.uiScroll = isRecord(this.state.uiScroll) ? this.state.uiScroll : {};
+    this.state.uiScroll = Math.max(0, finite(this.state.uiScroll, 0));
     this.state.colonyName = asText(this.state.colonyName, '');
     this.state.biome = asText(this.state.biome, 'none');
     this.state.activeTab = asText(this.state.activeTab, 'work');
@@ -3441,12 +3689,22 @@ Object.assign(App, {
     const asText = (v, fallback = '') => typeof v === 'string' ? v : fallback;
     const isRecord = v => !!v && typeof v === 'object' && !Array.isArray(v);
     const recordList = v => Array.isArray(v) ? v.filter(isRecord) : [];
+    const safeIdx = Number.isInteger(idx) && idx >= 0 ? idx : 0;
     p.id = asText(p.id, Math.random().toString(36).slice(2, 9));
-    p.name = asText(p.name, `Pawn ${(idx || 0) + 1}`);
-    p.avatarBg = _safeColor(p.avatarBg || AVATARS[idx % AVATARS.length].bg);
-    p.avatarColor = _safeColor(p.avatarColor || AVATARS[idx % AVATARS.length].color, '#ffffff');
+    p.name = asText(p.name, `Pawn ${safeIdx + 1}`);
+    p.avatarBg = _safeColor(p.avatarBg || AVATARS[safeIdx % AVATARS.length].bg);
+    p.avatarColor = _safeColor(p.avatarColor || AVATARS[safeIdx % AVATARS.length].color, '#ffffff');
     p.skills = isRecord(p.skills) ? p.skills : {};
     p.passions = isRecord(p.passions) ? p.passions : {};
+    if (typeof SKILLS !== 'undefined') SKILLS.forEach(s => {
+      const rawLv = Number(p.skills[s.id]);
+      p.skills[s.id] = Number.isFinite(rawLv) ? Math.max(0, Math.min(20, Math.round(rawLv))) : 0;
+      const rawPas = Number(p.passions[s.id]);
+      p.passions[s.id] = Number.isFinite(rawPas) ? Math.max(0, Math.min(2, Math.trunc(rawPas))) : 0;
+    });
+    if (p._traitOps && (!isRecord(p._traitOps) || (p._traitOps.add && !Array.isArray(p._traitOps.add)) || (p._traitOps.remove && !Array.isArray(p._traitOps.remove)))) delete p._traitOps;
+    if (p._hediffOps && (!isRecord(p._hediffOps) || (p._hediffOps.add && !Array.isArray(p._hediffOps.add)) || (p._hediffOps.remove && !Array.isArray(p._hediffOps.remove)))) delete p._hediffOps;
+    if (p._relationOps && (!isRecord(p._relationOps) || (p._relationOps.add && !Array.isArray(p._relationOps.add)) || (p._relationOps.remove && !Array.isArray(p._relationOps.remove)))) delete p._relationOps;
     // Body def for the health editor; default Human (unknown races read as Human, the
     // safe default - only a non-Human value flips the editor into race-agnostic mode).
     p.bodyDef = (typeof p.bodyDef === 'string' && p.bodyDef) ? p.bodyDef : 'Human';
@@ -3543,7 +3801,7 @@ Object.assign(App, {
     const compact = opts && opts.compact;
     return `<div class="import-notice${compact ? ' import-notice--compact' : ''}">`
       + `<span class="import-notice-icon">i</span>`
-      + `<span>${why}, so this section reflects manual entries only.</span></div>`;
+      + `<span>${_escapeHtml(why)}, so this section reflects manual entries only.</span></div>`;
   },
 
   // -- SAVE / LOAD --
@@ -3586,9 +3844,12 @@ Object.assign(App, {
       biome: this.state.biome || 'none',
       blueprintName: this.state.blueprintName || '',
       bpSnapGrid: this.state.bpSnapGrid !== false,
+      bpForceReplace: this.state.bpForceReplace === true,
       bpSidebarWidth: this.state.bpSidebarWidth || null,
       buildingOverrides: this.state.buildingOverrides || {},
       blueprintCatCollapsed: this.state.blueprintCatCollapsed || {},
+      pawnSort: this.state.pawnSort || 'manual',
+      _pawnCollapseDefaultApplied: !!this.state._pawnCollapseDefaultApplied,
       customBuildings: this.state.customBuildings,
       customBackstories: this.state.customBackstories || {},
       backstoryStories: this.state.backstoryStories || {},
@@ -3613,6 +3874,7 @@ Object.assign(App, {
       loadoutCoverageRegion: this.state.loadoutCoverageRegion || 'torso',
       savedLoadouts: this.state.savedLoadouts || [],
       comparisonData: this.state.comparisonData,
+      comparisonApparelData: this.state.comparisonApparelData,
       manualRelations: this.state.manualRelations || [],
       ghostPawns: this.state.ghostPawns || [],
       customMemes: this.state.customMemes || {},
@@ -3735,15 +3997,17 @@ Object.assign(App, {
     const filePath = await window.overlay.pickSaveLocation('rimjobs_' + colonySlug + '.json');
     if (!filePath) return;
     this.state.settings.savePath = filePath;
-    this.saveData(); // Immediately save to the new location
-    this.toast('Save location set -now saving to disk');
+    try { localStorage.setItem('rimjobs_meta', JSON.stringify({ savePath: filePath })); } catch (_) {}
+    await this.saveData(); // Immediately save to the new location
+    this.toast('Save location set - now saving to disk');
     if (this.state.activeTab === 'settings') this.renderSettings();
   },
 
   async clearSavePath() {
     this.state.settings.savePath = '';
     this._quotaPromptShown = false;
-    this.saveData();
+    try { localStorage.removeItem('rimjobs_meta'); } catch (_) {}
+    await this.saveData();
     this.toast('Switched back to local storage');
     if (this.state.activeTab === 'settings') this.renderSettings();
   },
@@ -3861,7 +4125,8 @@ Object.assign(App, {
     input.type = 'file';
     input.accept = '.json';
     input.onchange = (e) => {
-      const file = e.target.files[0];
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
       const reader = new FileReader();
       reader.onload = (f) => {
         try {
@@ -3870,11 +4135,21 @@ Object.assign(App, {
             App.showAlert('Invalid colony file - missing required fields (pawns, priorities).');
             return;
           }
-          App.showConfirm('Importing will overwrite your current colony. Continue?', 'Import').then(() => {
-            // Backup current data before overwrite
-            const current = localStorage.getItem('rimjobs');
-            if (current) localStorage.setItem('rimjobs_pre_import', current);
-            localStorage.setItem('rimjobs', JSON.stringify(data));
+          App.showConfirm('Importing will overwrite your current colony. Continue?', 'Import').then(async () => {
+            try {
+              const current = localStorage.getItem('rimjobs');
+              if (current) localStorage.setItem('rimjobs_pre_import', current);
+            } catch (_) { /* ignore quota on pre-import backup */ }
+            const preservedSavePath = this.state.settings.savePath || '';
+            this._applyLoadedData(data);
+            if (preservedSavePath && !this.state.settings.savePath) {
+              this.state.settings.savePath = preservedSavePath;
+            }
+            const res = await Promise.resolve(this.saveData());
+            if (res && res.ok === false) {
+              App.showAlert('Failed to save imported colony: ' + (res.error || 'storage error'));
+              return;
+            }
             location.reload();
           }).catch(() => {});
         } catch(err) { App.showAlert('Invalid JSON file.'); }
@@ -3987,8 +4262,14 @@ Object.assign(App, {
     if (data.colonyName !== undefined) this.state.colonyName = data.colonyName;
     if (data.blueprints)      this.state.blueprints      = data.blueprints;
     if (data.biome)           this.state.biome           = data.biome;
-    if (data.bpSnapGrid === false) this.state.bpSnapGrid = false;
+    if (typeof data.blueprintName === 'string') this.state.blueprintName = data.blueprintName;
+    if (typeof data.bpSnapGrid === 'boolean') this.state.bpSnapGrid = data.bpSnapGrid;
+    if (typeof data.bpForceReplace === 'boolean') this.state.bpForceReplace = data.bpForceReplace;
     if (typeof data.bpSidebarWidth === 'number') this.state.bpSidebarWidth = data.bpSidebarWidth;
+    if (data.buildingOverrides && typeof data.buildingOverrides === 'object' && !Array.isArray(data.buildingOverrides)) this.state.buildingOverrides = data.buildingOverrides;
+    if (data.blueprintCatCollapsed && typeof data.blueprintCatCollapsed === 'object' && !Array.isArray(data.blueprintCatCollapsed)) this.state.blueprintCatCollapsed = data.blueprintCatCollapsed;
+    if (typeof data.pawnSort === 'string') this.state.pawnSort = data.pawnSort;
+    if (data._pawnCollapseDefaultApplied === true) this.state._pawnCollapseDefaultApplied = true;
     if (data.customBuildings) this.state.customBuildings = data.customBuildings;
     if (data.customBackstories) { this.state.customBackstories = data.customBackstories; this._invalidateBsCache(); }
     if (data.backstoryStories) this.state.backstoryStories = data.backstoryStories;
@@ -4002,7 +4283,7 @@ Object.assign(App, {
     if (data.roomLabels)      this.state.roomLabels      = data.roomLabels;
     if (data.prefabs)         this.state.prefabs         = data.prefabs;
     if (data.stamps)          this.state.stamps          = data.stamps;
-    if (data.raid)            this.state.raid            = { ...this.state.raid, ...data.raid };
+    if (data.raid && typeof data.raid === 'object' && !Array.isArray(data.raid)) this.state.raid = { ...this.state.raid, ...data.raid };
     if (data.notes)           this.state.notes           = data.notes;
     if (data.timeline)        this.state.timeline        = data.timeline;
     if (data.weapons)         this.state.weapons         = data.weapons;
@@ -4013,15 +4294,16 @@ Object.assign(App, {
     if (data.loadoutCoverageRegion) this.state.loadoutCoverageRegion = data.loadoutCoverageRegion;
     if (data.savedLoadouts)   this.state.savedLoadouts   = data.savedLoadouts;
     if (data.comparisonData)  this.state.comparisonData  = data.comparisonData;
+    if (data.comparisonApparelData && typeof data.comparisonApparelData === 'object' && !Array.isArray(data.comparisonApparelData)) this.state.comparisonApparelData = data.comparisonApparelData;
     if (data.manualRelations) this.state.manualRelations = data.manualRelations;
     if (data.ghostPawns)      this.state.ghostPawns      = data.ghostPawns;
     if (data.customMemes)     this.state.customMemes     = data.customMemes;
     if (data.customRituals)   this.state.customRituals   = data.customRituals;
-    if (data.settings)        this.state.settings        = { ...this.state.settings, ...data.settings };
-    if (data.uiScroll)        this.state.uiScroll        = data.uiScroll;
+    if (data.settings && typeof data.settings === 'object' && !Array.isArray(data.settings)) this.state.settings = { ...this.state.settings, ...data.settings };
+    if (data.uiScroll != null) this.state.uiScroll       = data.uiScroll;
     if (data.activeTab)       this.state.activeTab       = data.activeTab;
     if (data.importMeta)      this.state.importMeta      = data.importMeta;
-    if (data.lastSaveFilePath) this._lastSaveFilePath    = data.lastSaveFilePath;
+    if (typeof data.lastSaveFilePath === 'string') this._lastSaveFilePath = data.lastSaveFilePath;
     this._normalizeLoadedState();
     this.state.pawns.forEach(p => {
       if (!this.state.priorities[p.id]) this.state.priorities[p.id] = {};

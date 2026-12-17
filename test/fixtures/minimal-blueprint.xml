@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Blueprint>
+	<meta>
+		<gameVersion>1.5.4243 rev1093</gameVersion>
+		<modIds>
+			<li>ludeon.rimworld</li>
+		</modIds>
+		<modSteamIds>
+			<li>0</li>
+		</modSteamIds>
+	</meta>
+	<Blueprint>
+		<BuildableThings>
+			<li>
+				<ThingDef>Wall</ThingDef>
+				<Stuff>BlocksGranite</Stuff>
+				<Position>(0, 0, 0)</Position>
+			</li>
+			<li>
+				<ThingDef>Wall</ThingDef>
+				<Stuff>BlocksGranite</Stuff>
+				<Position>(1, 0, 0)</Position>
+			</li>
+			<li>
+				<ThingDef>Wall</ThingDef>
+				<Stuff>BlocksGranite</Stuff>
+				<Position>(2, 0, 0)</Position>
+			</li>
+			<li>
+				<ThingDef>Bed</ThingDef>
+				<Stuff>WoodLog</Stuff>
+				<Position>(1, 0, 2)</Position>
+				<Rotation>2</Rotation>
+			</li>
+			<li>
+				<ThingDef>PowerConduit</ThingDef>
+				<Position>(0, 0, 1)</Position>
+			</li>
+			<li>
+				<TerrainDef>WoodPlankFloor</TerrainDef>
+				<Position>(1, 0, 1)</Position>
+			</li>
+			<li>
+				<TerrainDef>WoodPlankFloor</TerrainDef>
+				<Position>(1, 0, 2)</Position>
+			</li>
+		</BuildableThings>
+		<Name>Fixture &amp; Hall</Name>
+		<Size>(3, 3)</Size>
+	</Blueprint>
+</Blueprint>

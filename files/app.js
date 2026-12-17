@@ -5,7 +5,7 @@
 
 // Shared HTML-escape helper - prevents XSS in dynamically rendered content
 function _escapeHtml(str) {
-  if (!str) return '';
+  if (str == null) return '';
   return String(str)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -62,11 +62,12 @@ function _modBadge(item) {
   return `<span class="mod-badge" title="${_escapeHtml(full)}">${_escapeHtml(short)}</span>`;
 }
 
-function _modInput(currentVal, objPath) {
+function _modInput(currentVal, storeKey, itemId) {
   return `<div>
     <label class="settings-label" style="font-size:var(--f-xs)">Mod Source</label>
     <input type="text" class="skill-input" style="width:100%" value="${_escapeHtml(currentVal || '')}" placeholder="Vanilla (leave blank)"
-      oninput="${objPath}.modSource=this.value.trim(); App.triggerAutoSave()">
+      data-mod-store="${_escapeHtml(storeKey || '')}" data-mod-id="${_escapeHtml(itemId || '')}"
+      oninput="App._setModSource(this.dataset.modStore, this.dataset.modId, this.value)">
     <div style="font-size:calc(9px * var(--font-scale)); color:var(--text3); margin-top:2px">Tag this as from a specific mod</div>
   </div>`;
 }
@@ -105,7 +106,6 @@ const App = {
     shiftTypes: ['Anything', 'Work', 'Recreation', 'Sleep', 'Meditate', 'Clean'],
     shiftColors: ['#555555', '#9e8a3a', '#9a7abf', '#5a4a9e', '#5aaa5a', '#9a4a8a'],
     selectedShiftType: 0,
-    customBiomes: [],
     // Filter & UI state
     pawnSort: 'manual',
     pawnFilter: '',
@@ -244,7 +244,12 @@ const App = {
       widgetWidth: 420,
       widgetHeight: 700,
       fullWidth: 1200,
-      fullHeight: 850
+      fullHeight: 850,
+      minimizeToTray: true,
+      tooltips: true,
+      bpFacingArrows: true,
+      relDrawerHidden: false,
+      relDrawerOpacity: 0.92
     }
   },
 
@@ -381,7 +386,7 @@ const App = {
     }
   },
 
-  _appVersion: '1.3.37',
+  _appVersion: '1.3.38',
   // Developer contact, used by the Legal tab's takedown notice. The "me" link points here.
   _githubProfile: 'https://github.com/fugnsig',
 
@@ -526,16 +531,38 @@ const App = {
   _initEmojiGrey() {
     if (this._emojiInited) return;
     this._emojiInited = true;
-    const obs = new MutationObserver(() => {
+    const pendingRoots = new Set();
+    const obs = new MutationObserver((mutations) => {
+      for (const m of mutations) {
+        if (m.type === 'childList') {
+          if (m.addedNodes && m.addedNodes.length) {
+            for (const n of m.addedNodes) {
+              const el = n.nodeType === 1 ? n : n.parentNode;
+              if (el && el.nodeType === 1) pendingRoots.add(el);
+            }
+          } else if (m.target && m.target.nodeType === 1) {
+            pendingRoots.add(m.target);
+          }
+        }
+      }
+      if (!pendingRoots.size) return;
       clearTimeout(this._emojiT);
-      this._emojiT = setTimeout(run, 150);
+      this._emojiT = setTimeout(runPending, 150);
     });
-    const run = () => {
+    const runPending = () => {
       obs.disconnect();
-      try { this._greyEmojis(document.body); } catch (_) {}
+      const roots = Array.from(pendingRoots);
+      pendingRoots.clear();
+      try {
+        for (const root of roots) {
+          if (!root || !root.isConnected) continue;
+          this._greyEmojis(root);
+        }
+      } catch (_) {}
       obs.observe(document.body, { childList: true, subtree: true });
     };
-    run();
+    try { this._greyEmojis(document.body); } catch (_) {}
+    obs.observe(document.body, { childList: true, subtree: true });
   },
 
   init() {
@@ -575,6 +602,7 @@ const App = {
 
     // Initialize undo/redo history
     this.blueprintHistoryIdx = 0;
+    this.state.blueprintHistoryIdx = 0;
     this.state.blueprintHistory = [this._blueprintSnapshot ? this._blueprintSnapshot() : JSON.stringify({ blueprints: this.state.blueprints, roomLabels: this.state.roomLabels })];
 
     if (this.state.pawns.length === 0) {
@@ -639,8 +667,15 @@ const App = {
     // Async: try loading from file-based save (overrides localStorage data if file exists)
     this._loadFromFileIfNeeded().then(loaded => {
       if (loaded) {
+        this._syncWindowSizes();
+        this._applyWindowTransparency();
+        this.applySettings();
+        this.applyTheme();
+        this._applyColonyName();
+        this.applyTabVisibility();
         this._refreshCaches();
         this.renderAll();
+        if (typeof this._renderTabView === 'function') this._renderTabView(this.state.activeTab);
       }
       this._updateSavePill();
       this._showRefreshBtn();
@@ -662,6 +697,13 @@ const App = {
 
     // Stop schedule painting on any mouseup
     window.addEventListener('mouseup', () => { this._schedPainting = false; });
+
+    // Clipboard copy toast sent safely from main process (no executeJavaScript interpolation)
+    if (window.overlay && window.overlay.onClipboardCopied) {
+      window.overlay.onClipboardCopied((preview) => {
+        if (preview) this.toast('Copied: ' + preview);
+      });
+    }
 
     // Listen for close request from Electron
     if (window.overlay && window.overlay.onCloseRequested) {
@@ -822,13 +864,25 @@ const App = {
     // Press Escape or click outside the input to stop capture.
     if (window.overlay && window.overlay.requestFocus) {
       const isTextInput = (el) => {
+        if (!el) return false;
         if (el.tagName === 'TEXTAREA') return true;
-        if (el.tagName === 'SELECT') return true;
         if (el.tagName === 'INPUT') {
           const t = (el.type || '').toLowerCase();
-          return t === 'text' || t === 'search' || t === 'number' || t === 'email' || t === 'password' || t === 'url' || t === '' || t === 'color';
+          return t === 'text' || t === 'search' || t === 'number' || t === 'email' || t === 'password' || t === 'url' || t === '';
         }
         return false;
+      };
+      const getSel = (el) => {
+        const len = typeof el.value === 'string' ? el.value.length : 0;
+        try {
+          const s = el.selectionStart;
+          const e2 = el.selectionEnd;
+          if (typeof s === 'number' && typeof e2 === 'number') return [s, e2];
+        } catch (_) {}
+        return [len, len];
+      };
+      const setSel = (el, s, e2 = s) => {
+        try { el.selectionStart = s; el.selectionEnd = e2; } catch (_) {}
       };
 
       let captureTarget = null; // the DOM element currently receiving native keystrokes
@@ -836,15 +890,18 @@ const App = {
       // ── Start capture when clicking a text input ──
       document.addEventListener('mousedown', (e) => {
         if (e.target.closest('.overlay-drag-region')) return;
-        if (isTextInput(e.target) || e.target.closest('input, textarea, select')) {
-          const el = e.target.closest('input, textarea, select') || e.target;
-          captureTarget = el;
-          el.classList.add('native-capture-active');
+        const candidate = e.target.closest('input, textarea');
+        if (candidate && isTextInput(candidate)) {
+          if (captureTarget && captureTarget !== candidate) {
+            captureTarget.classList.remove('native-capture-active');
+          }
+          captureTarget = candidate;
+          candidate.classList.add('native-capture-active');
           document.body.classList.add('input-captured');
-          el.focus();
+          candidate.focus();
           window.overlay.requestFocus();
         } else {
-          // Clicked outside any input, stop capture
+          // Clicked outside any text input, stop capture
           if (captureTarget) {
             captureTarget.classList.remove('native-capture-active');
             captureTarget.blur();
@@ -867,6 +924,11 @@ const App = {
       // ── Handle native key events from GetAsyncKeyState polling ──
       if (window.overlay.onNativeKey) {
         window.overlay.onNativeKey((data) => {
+          if (captureTarget && !captureTarget.isConnected) {
+            captureTarget = null;
+            document.body.classList.remove('input-captured');
+            window.overlay.releaseFocus();
+          }
           // Ctrl+C with no focused input: copy any highlighted text on the page
           if (!captureTarget && data.ctrl && data.vkCode === 0x43) {
             const sel = window.getSelection();
@@ -879,16 +941,13 @@ const App = {
           }
 
           const el = captureTarget;
-          if (!el) return;
+          if (!el || !isTextInput(el)) return;
 
-          // Printable character → insert at cursor position
+          // Printable character -> insert at cursor position
           if (data.char && !data.ctrl && !data.alt) {
-            if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
-              const start = el.selectionStart ?? el.value.length;
-              const end = el.selectionEnd ?? start;
-              el.value = el.value.slice(0, start) + data.char + el.value.slice(end);
-              el.selectionStart = el.selectionEnd = start + data.char.length;
-            }
+            const [start, end] = getSel(el);
+            el.value = el.value.slice(0, start) + data.char + el.value.slice(end);
+            setSel(el, start + data.char.length);
             el.dispatchEvent(new Event('input', { bubbles: true }));
             return;
           }
@@ -896,47 +955,50 @@ const App = {
           // Special keys
           switch (data.key) {
             case 'Backspace': {
-              const s = el.selectionStart ?? 0, e2 = el.selectionEnd ?? s;
+              const [s, e2] = getSel(el);
               if (s !== e2) {
                 el.value = el.value.slice(0, s) + el.value.slice(e2);
-                el.selectionStart = el.selectionEnd = s;
+                setSel(el, s);
               } else if (s > 0) {
                 el.value = el.value.slice(0, s - 1) + el.value.slice(s);
-                el.selectionStart = el.selectionEnd = s - 1;
+                setSel(el, s - 1);
               }
               el.dispatchEvent(new Event('input', { bubbles: true }));
               break;
             }
             case 'Delete': {
-              const s = el.selectionStart ?? 0, e2 = el.selectionEnd ?? s;
+              const [s, e2] = getSel(el);
               if (s !== e2) {
                 el.value = el.value.slice(0, s) + el.value.slice(e2);
-                el.selectionStart = el.selectionEnd = s;
+                setSel(el, s);
               } else if (s < el.value.length) {
                 el.value = el.value.slice(0, s) + el.value.slice(s + 1);
-                el.selectionStart = el.selectionEnd = s;
+                setSel(el, s);
               }
               el.dispatchEvent(new Event('input', { bubbles: true }));
               break;
             }
-            case 'Left':
-              if (el.selectionStart > 0) el.selectionStart = el.selectionEnd = el.selectionStart - 1;
+            case 'Left': {
+              const [s] = getSel(el);
+              if (s > 0) setSel(el, s - 1);
               break;
-            case 'Right':
-              if (el.selectionStart < el.value.length) el.selectionStart = el.selectionEnd = el.selectionStart + 1;
+            }
+            case 'Right': {
+              const [s] = getSel(el);
+              if (s < el.value.length) setSel(el, s + 1);
               break;
+            }
             case 'Home':
-              el.selectionStart = el.selectionEnd = 0;
+              setSel(el, 0);
               break;
             case 'End':
-              el.selectionStart = el.selectionEnd = el.value.length;
+              setSel(el, el.value.length);
               break;
             case 'Enter':
               if (el.tagName === 'TEXTAREA') {
-                const s = el.selectionStart ?? el.value.length;
-                const e2 = el.selectionEnd ?? s;
+                const [s, e2] = getSel(el);
                 el.value = el.value.slice(0, s) + '\n' + el.value.slice(e2);
-                el.selectionStart = el.selectionEnd = s + 1;
+                setSel(el, s + 1);
                 el.dispatchEvent(new Event('input', { bubbles: true }));
               }
               break;
@@ -955,25 +1017,24 @@ const App = {
           if (data.ctrl) {
             // Ctrl+A - select all
             if (data.vkCode === 0x41) {
-              el.selectionStart = 0;
-              el.selectionEnd = el.value.length;
+              setSel(el, 0, el.value.length);
             }
             // Ctrl+C - copy selection to clipboard (uses Electron clipboard, not navigator)
             if (data.vkCode === 0x43) {
-              const s = el.selectionStart ?? 0, e2 = el.selectionEnd ?? s;
+              const [s, e2] = getSel(el);
               if (s !== e2 && window.overlay && window.overlay.clipboardWrite) {
                 window.overlay.clipboardWrite(el.value.slice(s, e2));
               }
             }
             // Ctrl+X - cut selection to clipboard
             if (data.vkCode === 0x58) {
-              const s = el.selectionStart ?? 0, e2 = el.selectionEnd ?? s;
+              const [s, e2] = getSel(el);
               if (s !== e2) {
                 if (window.overlay && window.overlay.clipboardWrite) {
                   window.overlay.clipboardWrite(el.value.slice(s, e2));
                 }
                 el.value = el.value.slice(0, s) + el.value.slice(e2);
-                el.selectionStart = el.selectionEnd = s;
+                setSel(el, s);
                 el.dispatchEvent(new Event('input', { bubbles: true }));
               }
             }
@@ -981,10 +1042,9 @@ const App = {
             if (data.vkCode === 0x56 && window.overlay && window.overlay.clipboardRead) {
               const text = window.overlay.clipboardRead();
               if (text) {
-                const s = el.selectionStart ?? el.value.length;
-                const e2 = el.selectionEnd ?? s;
+                const [s, e2] = getSel(el);
                 el.value = el.value.slice(0, s) + text + el.value.slice(e2);
-                el.selectionStart = el.selectionEnd = s + text.length;
+                setSel(el, s + text.length);
                 el.dispatchEvent(new Event('input', { bubbles: true }));
               }
             }
@@ -1118,28 +1178,38 @@ const App = {
       }
     });
 
+    let _lastTipBtn = null;
+    let _lastTipH = 120;
     window.addEventListener('mousemove', (e) => {
       App.onResizeMove(e);
       App.onDragMove(e);
 
       // Global tooltip - rendered on <body> so no overflow/stacking context can clip it
       if (!globalTip) return;
-      const btn = e.target.closest('.info-btn');
+      const btn = e.target && e.target.closest ? e.target.closest('.info-btn') : null;
       if (btn) {
-        const src = btn.querySelector('.tooltip');
-        if (src) {
+        if (btn !== _lastTipBtn) {
+          const src = btn.querySelector('.tooltip');
+          if (!src) {
+            _lastTipBtn = null;
+            if (globalTip.style.display !== 'none') globalTip.style.display = 'none';
+            return;
+          }
+          _lastTipBtn = btn;
           globalTip.innerHTML = src.innerHTML;
-          const tipW = 240, tipH = globalTip.offsetHeight || 120;
-          let left = e.clientX - tipW - 12;
-          let top  = e.clientY - tipH / 2;
-          if (left < 8) left = e.clientX + 16;
-          if (top < 8) top = 8;
-          if (top + tipH > window.innerHeight - 8) top = window.innerHeight - tipH - 8;
-          globalTip.style.left = left + 'px';
-          globalTip.style.top  = top  + 'px';
           globalTip.style.display = 'block';
+          _lastTipH = globalTip.offsetHeight || 120;
         }
-      } else {
+        const tipW = 240, tipH = _lastTipH;
+        let left = e.clientX - tipW - 12;
+        let top  = e.clientY - tipH / 2;
+        if (left < 8) left = e.clientX + 16;
+        if (top < 8) top = 8;
+        if (top + tipH > window.innerHeight - 8) top = window.innerHeight - tipH - 8;
+        globalTip.style.left = left + 'px';
+        globalTip.style.top  = top  + 'px';
+      } else if (_lastTipBtn !== null) {
+        _lastTipBtn = null;
         globalTip.style.display = 'none';
       }
     });
@@ -1182,6 +1252,15 @@ const App = {
   },
 
   // -- AUTOSAVE LOGIC --
+  _onPawnSearchInput() {
+    clearTimeout(this._pawnSearchTimer);
+    this._pawnSearchTimer = setTimeout(() => {
+      this._pawnSearchTimer = null;
+      this.renderSidebar();
+      this.renderTable();
+    }, 80);
+  },
+
   triggerAutoSave() {
     if (!this.state.settings.autoSaveEnabled) return;
     if (this._saveTimer) clearTimeout(this._saveTimer);
@@ -1537,6 +1616,8 @@ const App = {
     Perf.start('ui.tabSwitch.domToggle');
     document.querySelectorAll('.main-tab').forEach(t => t.classList.toggle('active', t.id === `tab-${tab}`));
     if (this._relCleanup && tab !== 'relations') this._relCleanup();
+    if (this._helpCleanup && tab !== 'help') this._helpCleanup();
+    if (this._bpCleanup && tab !== 'blue') this._bpCleanup();
     ['work', 'settings', 'dash', 'sched', 'help', 'blue', 'notes', 'armoury', 'ideo', 'relations', 'records', 'raid', 'legal'].forEach(v => {
       const el = document.getElementById(`view-${v}`);
       if (el) {
@@ -1641,6 +1722,7 @@ const App = {
       ...PRESET_BUILDINGS.filter(b => !deletedBlds.includes(b.id)).map(applyOv),
       ...Object.values(this.state.customBuildings).map(applyOv),
     ];
+    this._buildingsById = new Map(this._buildingsCache.map(b => [b.id, b]));
     this._colorCache = {};
   },
 
@@ -1660,11 +1742,22 @@ const App = {
   },
   get allMaterials() { return this._materialsCache || []; },
   get allXenotypes() { return { ...PRESET_XENOTYPES, ...this.state.customXenotypes }; },
-  getXeno(id) { return this.allXenotypes[id] || PRESET_XENOTYPES.baseliner; },
+  getXeno(id) { return (this.state.customXenotypes && this.state.customXenotypes[id]) || PRESET_XENOTYPES[id] || PRESET_XENOTYPES.baseliner; },
   get allTraits() { return [...TRAITS, ...Object.entries(this.state.customTraits).map(([k, v]) => ({ ...v, id: k }))]; },
-  getTrait(id) { return this.allTraits.find(t => t.id === id); },
+  getTrait(id) {
+    if (this.state.customTraits && Object.prototype.hasOwnProperty.call(this.state.customTraits, id)) {
+      return { ...this.state.customTraits[id], id };
+    }
+    if (!this._traitById) this._traitById = new Map(TRAITS.map(t => [t.id, t]));
+    return this._traitById.get(id);
+  },
   get allJobs() { return [...JOBS, ...this.state.customJobs]; },
   get allBuildings() { return this._buildingsCache || []; },
+  getBuildingById(id) {
+    if (!id) return null;
+    if (this._buildingsById) return this._buildingsById.get(id) || null;
+    return (this._buildingsCache || []).find(b => b.id === id) || null;
+  },
   _roleDefinitionIsActive(role) {
     if (!role || !this.state.importMeta || !Array.isArray(this.state.importMeta.modIds)) return true;
     const modId = role._provenance && role._provenance.modId;
@@ -1687,7 +1780,18 @@ const App = {
     return Array.from(byId.values()).concat(extra.sort((a, b) =>
       String(a.label || '').localeCompare(String(b.label || ''))));
   },
-  getRole(id) { return this.allRoles.find(role => role.id === id) || DEFAULT_ROLES[0]; },
+  getRole(id) {
+    const scanned = this.state.scannedRoles && typeof this.state.scannedRoles === 'object'
+      ? this.state.scannedRoles : null;
+    if (scanned) {
+      if (scanned[id] && scanned[id].id === id && this._roleDefinitionIsActive(scanned[id])) return scanned[id];
+      for (const role of Object.values(scanned)) {
+        if (role && role.id === id && this._roleDefinitionIsActive(role)) return role;
+      }
+    }
+    if (!this._defaultRoleById) this._defaultRoleById = new Map(DEFAULT_ROLES.map(r => [r.id, r]));
+    return this._defaultRoleById.get(id) || DEFAULT_ROLES[0];
+  },
   getRoleByDefName(defName) {
     if (!defName) return null;
     return this.allRoles.find(role => role.defName === defName) || null;
@@ -1922,12 +2026,17 @@ const App = {
         <div style="font-size:calc(14px * var(--font-scale)); font-weight:800; color:var(--text); margin-bottom:${gap}">Quit RimJobs?</div>
         <div style="font-size:calc(11px * var(--font-scale)); color:var(--text3); margin-bottom:${btnGap}">Unsaved changes will be lost.</div>
         <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap">
-          <button onclick="App.saveData(); window.overlay.confirmQuit()" style="background:var(--accent); color:#000; border:none; padding:6px 16px; border-radius:6px; font-weight:700; font-size:calc(12px * var(--font-scale)); cursor:pointer; font-family:inherit">Save &amp; Quit</button>
+          <button onclick="App.saveAndQuit()" style="background:var(--accent); color:#000; border:none; padding:6px 16px; border-radius:6px; font-weight:700; font-size:calc(12px * var(--font-scale)); cursor:pointer; font-family:inherit">Save &amp; Quit</button>
           <button onclick="window.overlay.confirmQuit()" style="background:rgba(220,60,60,0.8); color:#fff; border:none; padding:6px 16px; border-radius:6px; font-weight:700; font-size:calc(12px * var(--font-scale)); cursor:pointer; font-family:inherit">Quit</button>
           <button onclick="${cancelAction}" style="background:var(--surface2); color:var(--text2); border:1px solid var(--border-med); padding:6px 16px; border-radius:6px; font-size:calc(12px * var(--font-scale)); cursor:pointer; font-family:inherit">Cancel</button>
         </div>
       </div>`;
     overlay.style.display = 'flex';
+  },
+
+  async saveAndQuit() {
+    try { await Promise.resolve(this.saveData()); } catch (_) {}
+    if (window.overlay && window.overlay.confirmQuit) window.overlay.confirmQuit();
   },
 
   hideQuitOverlay() {
@@ -1952,16 +2061,43 @@ const App = {
     this._modalEscHandler = null;
   },
 
+  _setModSource(storeKey, itemId, value) {
+    if (storeKey !== 'customXenotypes' && storeKey !== 'customTraits') return;
+    const bag = this.state && this.state[storeKey];
+    if (!bag || !itemId || !Object.prototype.hasOwnProperty.call(bag, itemId)) return;
+    bag[itemId].modSource = String(value || '').trim();
+    this.triggerAutoSave();
+  },
+
+  _setCustomField(storeKey, itemId, field, value, rerender) {
+    if (storeKey !== 'customXenotypes' && storeKey !== 'customTraits') return;
+    const allowedFields = { label: 1, color: 1, description: 1, workSpeed: 1, learningRate: 1, breakThreshold: 1 };
+    if (!allowedFields[field]) return;
+    const bag = this.state && this.state[storeKey];
+    if (!bag || !itemId || !Object.prototype.hasOwnProperty.call(bag, itemId)) return;
+    bag[itemId][field] = value;
+    if (rerender) this.renderAll();
+    this.triggerAutoSave();
+  },
+
   /** Show a generic modal with custom body HTML and buttons. */
   _showGenericModal(title, bodyHtml, buttons = []) {
     const modal = document.getElementById('genericModal');
     document.getElementById('genericModalTitle').textContent = title;
     document.getElementById('genericModalBody').innerHTML = bodyHtml;
-    const footerBtns = buttons.map(b => {
-      if (b.action === 'dismiss') return `<button class="btn btn-primary" onclick="document.getElementById('genericModal').classList.remove('show')">${_escapeHtml(b.label)}</button>`;
-      return `<button class="btn" onclick="${b.action}">${_escapeHtml(b.label)}</button>`;
-    }).join('');
-    document.getElementById('genericModalFooter').innerHTML = footerBtns || `<button class="btn btn-primary" onclick="document.getElementById('genericModal').classList.remove('show')">Close</button>`;
+    const footer = document.getElementById('genericModalFooter');
+    footer.innerHTML = '';
+    const list = buttons.length ? buttons : [{ label: 'Close', action: 'dismiss' }];
+    list.forEach(b => {
+      const btn = document.createElement('button');
+      btn.className = b.action === 'dismiss' ? 'btn btn-primary' : 'btn';
+      btn.textContent = b.label;
+      btn.addEventListener('click', () => {
+        if (typeof b.onClick === 'function') b.onClick();
+        else if (b.action === 'dismiss') modal.classList.remove('show');
+      });
+      footer.appendChild(btn);
+    });
     modal.classList.add('show');
   },
 
